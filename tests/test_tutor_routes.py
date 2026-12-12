@@ -134,6 +134,7 @@ def _events(body: str) -> list[tuple[str, dict]]:
 
 @pytest.fixture
 def tutor(env):
+    app.state.llm_executor = None
     yield env
     app.state.tutor_agent = None
 
