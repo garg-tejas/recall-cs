@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import logging
 import os
+import time
 from typing import Any, Dict
 
 import httpx
@@ -11,67 +13,71 @@ import jwt
 from jwt import InvalidTokenError as JWTError
 from jwt.algorithms import RSAAlgorithm
 
+logger = logging.getLogger(__name__)
+
 CLERK_SECRET_KEY = os.environ.get("CLERK_SECRET_KEY")
 CLERK_JWKS_URL = os.environ.get("CLERK_JWKS_URL", "https://api.clerk.com/v1/jwks")
 CLERK_ISSUER = os.environ.get("CLERK_ISSUER")
 CLERK_AUDIENCE = os.environ.get("CLERK_AUDIENCE")
 
+JWKS_TTL_SECONDS = 600.0
+_jwks_keys: Dict[str, dict] = {}
+_jwks_fetched_at = 0.0
 
-async def verify_clerk_session_token(token: str) -> Dict[str, Any]:
-    """
-    Verify a Clerk session JWT by fetching JWKS from Clerk and decoding
-    the token with the appropriate public key.
+if not CLERK_ISSUER:
+    logger.warning("CLERK_ISSUER is not set; the token issuer will not be checked.")
 
-    Returns the token payload (including 'sub' which is the Clerk user_id).
 
-    Raises ValueError if CLERK_SECRET_KEY is not configured.
-    Raises JWTError if the token is invalid or expired.
-    """
-    if not CLERK_SECRET_KEY:
-        raise ValueError(
-            "CLERK_SECRET_KEY environment variable is required to verify Clerk tokens."
-        )
+class ClerkNotConfigured(RuntimeError):
+    """CLERK_SECRET_KEY is missing, so Clerk tokens cannot be verified."""
 
+
+async def _fetch_jwks() -> None:
+    global _jwks_keys, _jwks_fetched_at
     async with httpx.AsyncClient(timeout=10.0) as client:
         resp = await client.get(
             CLERK_JWKS_URL,
             headers={"Authorization": f"Bearer {CLERK_SECRET_KEY}"},
         )
         resp.raise_for_status()
-        jwks_data = resp.json()
+    _jwks_keys = {k["kid"]: k for k in resp.json().get("keys", []) if k.get("kid")}
+    _jwks_fetched_at = time.monotonic()
 
-    # Find the key that matches the token's kid
-    unverified = jwt.get_unverified_header(token)
-    kid = unverified.get("kid")
+
+async def _signing_key(kid: str) -> dict:
+    """Cached key for `kid`; refetch when the cache is stale or the kid is unknown."""
+    stale = time.monotonic() - _jwks_fetched_at > JWKS_TTL_SECONDS
+    if stale or kid not in _jwks_keys:
+        await _fetch_jwks()
+    key = _jwks_keys.get(kid)
+    if key is None:
+        raise JWTError("No matching JWKS key found for the token's kid")
+    return key
+
+
+async def verify_clerk_session_token(token: str) -> Dict[str, Any]:
+    """
+    Verify a Clerk session JWT against Clerk's JWKS and return its payload
+    (including 'sub', the Clerk user id).
+
+    Raises ClerkNotConfigured if CLERK_SECRET_KEY is unset, and JWTError if the
+    token is invalid or expired.
+    """
+    if not CLERK_SECRET_KEY:
+        raise ClerkNotConfigured("CLERK_SECRET_KEY is required to verify Clerk tokens.")
+
+    kid = jwt.get_unverified_header(token).get("kid")
     if not kid:
         raise JWTError("Token missing 'kid' header")
 
-    signing_key = None
-    for key in jwks_data.get("keys", []):
-        if key.get("kid") == kid:
-            signing_key = key
-            break
+    public_key = RSAAlgorithm.from_jwk(json.dumps(await _signing_key(kid)))
 
-    if signing_key is None:
-        raise JWTError(f"No matching JWKS key found for kid={kid}")
-
-    # Convert JWK dict to an RSA public key for PyJWT
-    public_key = RSAAlgorithm.from_jwk(json.dumps(signing_key))
-
-    decode_kwargs: dict[str, Any] = {
-        "algorithms": ["RS256"],
-    }
-    options = {}
-
+    decode_kwargs: dict[str, Any] = {"algorithms": ["RS256"]}
     if CLERK_ISSUER:
         decode_kwargs["issuer"] = CLERK_ISSUER
     if CLERK_AUDIENCE:
         decode_kwargs["audience"] = CLERK_AUDIENCE
     else:
-        options["verify_aud"] = False
+        decode_kwargs["options"] = {"verify_aud": False}
 
-    if options:
-        decode_kwargs["options"] = options
-
-    payload = jwt.decode(token, public_key, **decode_kwargs)
-    return payload
+    return jwt.decode(token, public_key, **decode_kwargs)

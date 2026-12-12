@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import secrets
 from typing import Annotated
 
@@ -11,7 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from src.db.models import User
 from src.db.session import get_db
 from src.api.rate_limit import limiter
-from .clerk_verify import verify_clerk_session_token
+from .clerk_verify import ClerkNotConfigured, verify_clerk_session_token
 from .schemas import (
     ClerkLoginRequest,
     LoginRequest,
@@ -29,7 +30,21 @@ from .service import (
 from .dependencies import get_current_active_user
 
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/auth", tags=["auth"])
+
+
+async def _free_username(db: AsyncSession, base: str) -> str:
+    """Return `base`, or `base` plus a numeric suffix, that no user has taken."""
+    base = base[:56] or "user"
+    candidate = base
+    for suffix in range(2, 1000):
+        taken = await db.execute(select(User.id).where(User.username == candidate))
+        if taken.first() is None:
+            return candidate
+        candidate = f"{base}{suffix}"
+    return f"{base}{secrets.token_hex(4)}"
 
 
 @router.post("/signup", response_model=TokenResponse, status_code=status.HTTP_201_CREATED)
@@ -113,10 +128,16 @@ async def clerk_login(
     """
     try:
         claims = await verify_clerk_session_token(payload.session_token)
-    except Exception as exc:
+    except ClerkNotConfigured:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Clerk sign-in is not configured.",
+        )
+    except Exception:
+        logger.warning("Clerk session token rejected", exc_info=True)
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail=f"Invalid Clerk session token: {exc}",
+            detail="Invalid Clerk session token",
         )
 
     clerk_user_id = claims.get("sub")
@@ -145,17 +166,19 @@ async def clerk_login(
     user = result.scalar_one_or_none()
 
     if user is None:
-        # Fallback: lookup by email
+        # Never adopt an existing account by email: password sign-up does not
+        # verify email, so a pre-registered account could belong to an attacker.
         result = await db.execute(select(User).where(User.email == email))
-        user = result.scalar_one_or_none()
-
-    if user is None:
-        # Auto-create user from Clerk credentials.
+        if result.scalar_one_or_none() is not None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="An account with this email already exists. Sign in with your password.",
+            )
         random_password = secrets.token_urlsafe(32)
         user = User(
             clerk_user_id=clerk_user_id,
             email=email,
-            username=username,
+            username=await _free_username(db, username),
             display_name=display_name,
             avatar_url=avatar_url,
             hashed_password=hash_password(random_password),
