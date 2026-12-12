@@ -1,6 +1,4 @@
-"""
-Tests for Synthetix-CS FastAPI routes.
-"""
+"""Auth wiring and basic behaviour of the public RAG routes."""
 
 from __future__ import annotations
 
@@ -8,69 +6,65 @@ import pytest
 from fastapi.testclient import TestClient
 
 from src.api.main import app
+from src.auth.dependencies import get_current_active_user
+from src.db.models import User
 
-client = TestClient(app)
+PROTECTED = [
+    ("get", "/api/stats", None),
+    ("post", "/api/search", {"query": "deadlock"}),
+    ("post", "/api/chat", {"query": "What is deadlock?"}),
+    ("delete", "/api/conversation", None),
+]
 
 
-def test_health():
-    """GET /api/health returns ok and chunks_loaded."""
-    r = client.get("/api/health")
+@pytest.fixture
+def anon() -> TestClient:
+    return TestClient(app)
+
+
+@pytest.fixture
+def authed():
+    app.dependency_overrides[get_current_active_user] = lambda: User(
+        id=1, email="u@example.com", username="u", hashed_password="x"
+    )
+    yield TestClient(app)
+    app.dependency_overrides.clear()
+
+
+def test_health(anon: TestClient) -> None:
+    r = anon.get("/api/health")
     assert r.status_code == 200
-    data = r.json()
-    assert data["status"] == "ok"
-    assert "chunks_loaded" in data
-    assert isinstance(data["chunks_loaded"], int)
+    assert r.json()["status"] == "ok"
+    assert isinstance(r.json()["chunks_loaded"], int)
 
 
-def test_stats():
-    """GET /api/stats returns active_conversations."""
-    r = client.get("/api/stats")
+@pytest.mark.parametrize(("method", "path", "body"), PROTECTED)
+def test_protected_routes_reject_anonymous_requests(anon, method, path, body) -> None:
+    assert getattr(anon, method)(path, **({"json": body} if body else {})).status_code == 401
+
+
+def test_stats(authed: TestClient) -> None:
+    r = authed.get("/api/stats")
     assert r.status_code == 200
-    data = r.json()
-    assert "active_conversations" in data
-    assert isinstance(data["active_conversations"], int)
+    assert isinstance(r.json()["active_conversations"], int)
 
 
-def test_search_requires_body():
-    """POST /api/search without body returns 422."""
-    r = client.post("/api/search", json={})
-    assert r.status_code == 422
+@pytest.mark.parametrize("path", ["/api/search", "/api/chat"])
+def test_body_is_validated(authed: TestClient, path: str) -> None:
+    assert authed.post(path, json={}).status_code == 422
 
 
-def test_search_with_query():
-    """POST /api/search returns 200 with results or 503 if no chunks."""
-    r = client.post("/api/search", json={"query": "deadlock", "top_k": 3})
-    if r.status_code == 503:
-        assert "detail" in r.json()
-        return
-    assert r.status_code == 200
-    data = r.json()
-    assert data["query"] == "deadlock"
-    assert "results" in data
-    assert isinstance(data["results"], list)
+@pytest.mark.parametrize(
+    ("path", "body"),
+    [("/api/search", {"query": "deadlock", "top_k": 3}), ("/api/chat", {"query": "deadlock?"})],
+)
+def test_503_until_index_is_loaded(authed: TestClient, path: str, body: dict) -> None:
+    r = authed.post(path, json=body)
+    assert r.status_code == 503
+    assert "detail" in r.json()
 
 
-def test_chat_requires_body():
-    """POST /api/chat without body returns 422."""
-    r = client.post("/api/chat", json={})
-    assert r.status_code == 422
-
-
-def test_chat_with_query():
-    """POST /api/chat returns 200 with answer or 503 if no chunks."""
-    r = client.post("/api/chat", json={"query": "What is deadlock?"})
-    if r.status_code == 503:
-        assert "detail" in r.json()
-        return
-    assert r.status_code == 200
-    data = r.json()
-    assert "answer" in data
-    assert "citations" in data
-    assert "chunks_used" in data
-
-
-def test_clear_conversation():
-    """DELETE /api/conversation returns ok."""
-    r = client.delete("/api/conversation?conversation_id=default")
+def test_clear_conversation(authed: TestClient) -> None:
+    r = authed.delete("/api/conversation?conversation_id=default")
     assert r.status_code == 200
     assert r.json() == {"ok": True, "conversation_id": "default"}

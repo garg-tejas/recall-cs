@@ -59,6 +59,7 @@ def test_quiz_endpoints_require_auth(client: TestClient):
     assert r_session_finish.status_code == 401
 
 
+@pytest.mark.needs_db
 def test_quiz_topics_and_stats_authenticated(client: TestClient):
     token = _signup_and_get_token(client)
     headers = {"Authorization": f"Bearer {token}"}
@@ -77,6 +78,7 @@ def test_quiz_topics_and_stats_authenticated(client: TestClient):
     assert isinstance(stats["topics"], list)
 
 
+@pytest.mark.needs_db
 def test_quiz_session_start_and_finish_authenticated(client: TestClient):
     token = _signup_and_get_token(client)
     headers = {"Authorization": f"Bearer {token}"}
