@@ -10,10 +10,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 
-import src.config
-
-logger = logging.getLogger(__name__)
-
+import src.config  # noqa: F401  (loads .env before other modules read the environment)
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi import _rate_limit_exceeded_handler
@@ -28,6 +25,8 @@ from .quiz_routes import router as quiz_router
 from .rate_limit import limiter
 from .routes import router
 from .tutor_routes import router as tutor_router
+
+logger = logging.getLogger(__name__)
 
 
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):

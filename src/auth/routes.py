@@ -4,6 +4,7 @@ import secrets
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
+from jwt import InvalidTokenError as JWTError
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -20,7 +21,6 @@ from .schemas import (
     UserOut,
 )
 from .service import (
-    JWTError,
     create_token_pair,
     decode_token,
     hash_password,

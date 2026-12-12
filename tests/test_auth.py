@@ -4,7 +4,6 @@ Unit tests for auth utilities and dependencies (no real DB or HTTP).
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 
 import pytest

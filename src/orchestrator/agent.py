@@ -7,14 +7,14 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import List, Optional, Tuple
 
-from src.generation import AnswerGenerator, Citation, GeneratedAnswer
+from src.generation import AnswerGenerator, Citation
 from src.generation.context_builder import build_context
 from src.rag.config import RAGConfig
 from src.rag.retriever import Retriever, RetrievalResult
 
 from .evaluator import AnswerEvaluator
 from .memory import ConversationMemory
-from .query_analyzer import QueryAnalyzer, QueryAnalysis
+from .query_analyzer import QueryAnalyzer
 
 
 @dataclass

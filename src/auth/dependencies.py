@@ -4,17 +4,16 @@ from typing import Annotated
 
 from fastapi import Depends, HTTPException, status
 from fastapi.security import OAuth2PasswordBearer
-# PyJWT exception aliases for backward compat with current catch sites
-from jwt import ExpiredSignatureError, InvalidTokenError
-
-JWTError = InvalidTokenError
+from jwt import InvalidTokenError
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db.models import User
 from src.db.session import get_db
+
 from .service import decode_token
 
+JWTError = InvalidTokenError
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/auth/login")
 
