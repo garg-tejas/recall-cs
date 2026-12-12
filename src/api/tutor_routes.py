@@ -26,6 +26,7 @@ from src.api.tutor_models import (
     TutorChatRequest,
     TutorChatResponse,
 )
+from src.api.rate_limit import limiter
 from src.api.streaming import chunk_summaries, stream_tokens
 from src.auth.dependencies import get_current_active_user
 from src.db.models import ChatMessage, Conversation, User
@@ -231,6 +232,7 @@ async def _save_message(
 
 
 @router.post("/chat", response_model=TutorChatResponse)
+@limiter.limit("30/minute")
 async def tutor_chat(
     body: TutorChatRequest,
     request: Request,
@@ -431,6 +433,7 @@ async def _stream_tutor_chat(
 
 
 @router.post("/chat/stream", response_model=None)
+@limiter.limit("20/minute")
 async def tutor_chat_stream(
     body: TutorChatRequest,
     request: Request,

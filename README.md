@@ -22,7 +22,7 @@ The core architecture has three coupled layers:
 2. **Evaluation** — an offline generation pipeline that produces, grades, and validates question/answer pairs before they ever reach the quiz engine. An LLM grader assigns 0–5 quality scores with rubric-aware feedback during live sessions.
 3. **Scheduling** — SM-2 spaced repetition driven by grader output, layered with a prerequisite-aware learning path that combines graph constraints (topological ordering) with personalized signals (mastery + SWOT buckets).
 
-The backend is FastAPI + async SQLAlchemy on PostgreSQL. Frontend is React 18 + TypeScript + Vite. LLM calls go through an OpenAI-compatible client layer pointed at GLM via Z.AI.
+The backend is FastAPI + async SQLAlchemy on PostgreSQL with pgvector. Frontend is React 19 + TypeScript + Vite. Sign-in is Clerk or email/password; the API issues its own JWT pair either way. LLM calls go through an OpenAI-compatible client: GLM via Z.AI for grading and question variants, and a Hugging Face Router model for the streaming AI tutor.
 
 Benchmark readiness is separate from generated question quality. The question evaluator rejects placeholder answers and missing relevance labels before loading retrieval models, and supports a compute-free `--validate-only` preflight. See [ground-truth curation and validation profiles](eval/dataset/README.md) before reporting retrieval or answer scores.
 
@@ -36,7 +36,7 @@ Started with pure dense retrieval using `all-MiniLM-L6-v2`. Results were reasona
 
 **Grading pipeline**
 
-Early grading attempts failed about 12% of the time from malformed LLM JSON output. Added retry logic with schema validation, which brought failures under 1%. This was the clearest lesson about using LLMs in pipelines: you can't treat LLM output as reliable until you've added parsing guards and fallback behavior throughout.
+Early grading treated every LLM failure as a result: a provider error or malformed JSON came back as an empty string and was still scored, which silently moved the card's review schedule. Now the client retries rate limits, timeouts and 5xx with backoff, the grader validates the reply (JSON object, integer `score_0_5` in 0–5) and retries once with a reminder, and if there is still no valid grade the answer endpoint returns 503 without recording anything or advancing the session. The lesson: never let an LLM failure turn into data.
 
 **Learning path**
 
@@ -50,13 +50,13 @@ Originally generated questions on-demand during sessions, which created latency 
 
 **Hybrid retrieval over pure vector search** — BM25 captures exact-match signals that dense retrieval misses, especially for acronyms and technical terms common in CS topics. RRF fusion with `k=60` is a stable default that doesn't require tuning per-query.
 
-**Offline generation pipeline** — separating content creation from serving means the quiz engine never blocks on LLM calls. The pipeline runs once; the session serves from validated, pre-scored artifacts.
+**Offline generation pipeline** — question content is created and validated ahead of time, so starting a session is a database read. The LLM is still called live for grading, the tutor, and background generation of extra question variants for due cards; those calls run off the event loop.
 
 **SM-2 with proportional interval reset on lapse** — standard SM-2 resets interval to 1 on failure regardless of prior history. Implemented a proportional reset (`max(1, min(interval // 2, 7))`) so a card at interval 30 resets to 7, not 1. This avoids over-drilling cards that are mostly stable.
 
-**Cross-encoder reranking as optional second stage** — adds latency but improves precision meaningfully on ambiguous queries. Made it configurable so it can be toggled off for lower-latency use cases.
+**Cross-encoder reranking as optional second stage** — adds latency; it is switched by `RAGConfig.use_reranker` (on by default), not by an environment variable.
 
-**OpenAI-compatible client layer** — abstracts the LLM provider behind a standard interface. Switching from GLM to any OpenAI-compatible endpoint requires changing one config value.
+**OpenAI-compatible client layer** — the provider sits behind one client class. Pointing it at another OpenAI-compatible endpoint means changing `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` (the Z.AI "thinking off" option is only sent to z.ai hosts).
 
 ## Technical Highlights
 
@@ -81,7 +81,7 @@ Originally generated questions on-demand during sessions, which created latency 
 
 - Priority scoring: `deficit = max(0, 100 - mastery_score)` + SWOT bucket bonus (weakness +28, threat +22, opportunity +14, strength +4)
 - Ordering: prerequisite-aware topological sort, ties broken by priority, cycle fallback appends remaining nodes by priority
-- Session serving ranks selected cards by `topic_key → path_rank`
+- Cards are first chosen by due date and novelty, then ordered within the session by `topic_key → path_rank`
 
 ### Offline Generation Pipeline
 
@@ -95,8 +95,9 @@ Originally generated questions on-demand during sessions, which created latency 
 - **Retrieval/LLM**: `rank-bm25`, `sentence-transformers`, OpenAI-compatible client (Z.AI/GLM)
 - **Backend**: Python 3.12, FastAPI, Uvicorn, SQLAlchemy async + AsyncPG, Alembic, Pydantic v2
 - **Storage**: PostgreSQL (users, cards, review state, attempts, mastery, SWOT, taxonomy, prerequisites)
-- **Frontend**: React 18 + TypeScript, Vite, React Router
-- **Tooling**: `uv`, Pytest
+- **Frontend**: React 19 + TypeScript, Vite, React Router
+- **Auth**: Clerk session exchange + email/password, JWT access/refresh tokens
+- **Tooling**: `uv`, Pytest, Ruff, GitHub Actions (backend tests against a pgvector Postgres, frontend lint/test/build)
 
 ## Project Structure
 
@@ -131,4 +132,6 @@ This project was built in focused bursts rather than fixed daily hours — rough
 - Covers OS, DBMS, and Computer Networks only — no algorithms, systems design, or ML topics yet
 - LLM grading can be inconsistent on very short or off-topic answers
 - Learning path assumes acyclic prerequisite chains; circular concept dependencies fall back to priority-only ordering
-- Single-user focus; no multi-user collaboration or shared study paths
+- Quiz and tutor-chat sessions are held in process memory, so they are lost on restart and the API must run as a single worker
+- Accounts are independent; there are no shared study paths
+- The reranker blends raw cross-encoder logits with fused retrieval scores without normalising them, so the blend weight is not well calibrated

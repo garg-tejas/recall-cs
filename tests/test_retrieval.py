@@ -159,3 +159,24 @@ def test_integration_with_real_data():
     assert len(results) > 0
     assert all(isinstance(r, RetrievalResult) for r in results)
     assert all(r.score > 0 for r in results)
+
+
+def test_subject_scopes_hybrid_search():
+    def chunk(cid: str, subject: str) -> ChunkRecord:
+        return ChunkRecord(
+            id=cid,
+            book_id="b",
+            header_path=f"{subject} > Locks",
+            chunk_type="section",
+            key_terms=["lock"],
+            text="A lock serialises access to shared state between concurrent actors.",
+            subject=subject,
+        )
+
+    config = RAGConfig(
+        use_pgvector=False, use_reranker=False, use_hyde=False, use_query_rewriting=False
+    )
+    searcher = HybridSearcher.from_chunks([chunk("os_1", "os"), chunk("db_1", "dbms")], config=config)
+
+    assert {r.chunk.id for r in searcher.search("lock", 5)} == {"os_1", "db_1"}
+    assert {r.chunk.id for r in searcher.search("lock", 5, subject="os")} == {"os_1"}

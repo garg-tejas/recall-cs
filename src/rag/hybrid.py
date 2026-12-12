@@ -164,6 +164,9 @@ class HybridSearcher:
                 continue
             ch = id_to_chunk[cid]
 
+            if subject and ch.subject and ch.subject.lower() != subject.lower():
+                continue
+
             if ch.chunk_type in ("exercise", "references", "bibliography", "citations"):
                 continue
 
