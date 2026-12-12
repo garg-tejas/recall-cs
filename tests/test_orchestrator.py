@@ -247,3 +247,36 @@ def test_agent_with_memory_stores_turn(mock_retriever, mock_generator):
     assert len(hist) == 1
     assert hist[0]["query"] == "What is deadlock?"
     assert hist[0]["answer"] == resp.answer
+
+
+def test_decompose_keeps_compound_subjects_whole():
+    from src.orchestrator.query_analyzer import _decompose
+
+    assert _decompose("Difference between TCP and UDP") == ["Difference between TCP and UDP"]
+    assert _decompose("Compare paging and segmentation") == ["Compare paging and segmentation"]
+    assert _decompose("What is deadlock and how to prevent it?") == [
+        "What is deadlock",
+        "how to prevent it",
+    ]
+
+
+def test_follow_up_with_chat_style_history_does_not_crash(monkeypatch):
+    from src.orchestrator import query_analyzer
+
+    seen = {}
+
+    class Stub:
+        def generate_single(self, prompt, **_):
+            seen["prompt"] = prompt
+            return "What is the cause of deadlock in operating systems?"
+
+    monkeypatch.setattr(query_analyzer, "create_client", lambda: Stub())
+    history = [
+        {"role": "user", "content": "What is deadlock?"},
+        {"role": "assistant", "content": "A state where processes wait forever."},
+    ]
+
+    result = QueryAnalyzer().analyze("What causes it?", history=history)
+
+    assert "User: What is deadlock?" in seen["prompt"]
+    assert result.reformulated_query.startswith("What is the cause")

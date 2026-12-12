@@ -32,7 +32,11 @@ _SIMPLE_GREETING = re.compile(
     r"^(hi|hello|hey|thanks|thank you|bye|ok|yes|no)[\s!?.]*$",
     re.I,
 )
-_MULTI_PART_MARKERS = (" and ", " also ", " then ", "; ", "? ", " versus ", " vs ")
+_NEW_QUESTION = re.compile(
+    r"^(what|why|how|when|where|which|who|explain|define|describe|compare|list|give|"
+    r"is|are|does|do|can)\b",
+    re.I,
+)
 
 
 def _infer_intent(intent_result) -> str:
@@ -49,25 +53,39 @@ def _infer_complexity(query: str) -> str:
     q = query.strip()
     if _SIMPLE_GREETING.match(q):
         return "simple"
-    for m in _MULTI_PART_MARKERS:
-        if m in q:
-            return "multi-part"
-    return "simple"
+    return "multi-part" if len(_decompose(q)) >= 2 else "simple"
+
+
+def _split_on(q: str, pattern: str) -> List[str]:
+    return [p.strip(" ?") for p in re.split(pattern, q, flags=re.I) if p.strip(" ?")]
 
 
 def _decompose(query: str) -> List[str]:
+    """Split into independent questions; "TCP and UDP" stays whole, "what is X and how does Y" splits."""
     q = query.strip()
+    parts = _split_on(q, r";\s+|\?\s+(?=\S)")
+    if len(parts) >= 2:
+        return parts
     for sep in (" and ", " also ", " then "):
-        if sep in q:
-            parts = [p.strip() for p in q.split(sep) if p.strip()]
-            if len(parts) >= 2:
-                return parts
-    for sep in ("; ", "? "):
-        if sep in q:
-            parts = [p.strip() for p in q.split(sep) if p.strip()]
-            if len(parts) >= 2:
-                return parts
+        head, found, tail = q.partition(sep)
+        if found and _NEW_QUESTION.match(tail.strip()) and len(head.split()) >= 3:
+            return [head.strip(" ?"), tail.strip(" ?")]
     return [q]
+
+
+def _history_turns(history: List[dict]) -> List[tuple[str, str]]:
+    """(question, answer) pairs from either {"query","answer"} or chat {"role","content"} history."""
+    turns: List[tuple[str, str]] = []
+    pending: Optional[str] = None
+    for item in history:
+        if "query" in item:
+            turns.append((str(item["query"]), str(item.get("answer", ""))))
+        elif item.get("role") == "user":
+            pending = str(item.get("content", ""))
+        elif item.get("role") == "assistant" and pending is not None:
+            turns.append((pending, str(item.get("content", ""))))
+            pending = None
+    return turns
 
 
 def _extract_entities(query: str, concept: Optional[str]) -> List[str]:
@@ -127,10 +145,10 @@ def _is_follow_up(query: str, history: Optional[List[dict]]) -> bool:
 def _reformulate_query(query: str, history: List[dict]) -> Optional[str]:
     """Use LLM to reformulate a follow-up query into a standalone query."""
     # Build conversation context (last 3 turns max)
-    recent = history[-3:]
-    turns_text = "\n".join(
-        f"User: {t['query']}\nAssistant: {t['answer'][:200]}" for t in recent
-    )
+    recent = _history_turns(history)[-3:]
+    if not recent:
+        return None
+    turns_text = "\n".join(f"User: {q}\nAssistant: {a[:200]}" for q, a in recent)
     prompt = f"""Rewrite the follow-up question into a fully self-contained question.
 Use the conversation history to resolve any pronouns or references.
 Return ONLY the rewritten question, nothing else.
