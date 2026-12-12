@@ -2,6 +2,7 @@
 @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&family=Source+Serif+4:ital,wght@0,400;0,500;1,400&display=swap');
 :root {
   color-scheme: dark;
+  --accent-contrast: #101720; --text-default: var(--text-body);
   --font-display: 'Satoshi', 'Avenir Next', 'Segoe UI', sans-serif;
   --font-body: 'Satoshi', 'Segoe UI', sans-serif;
   --font-mono: 'JetBrains Mono', Consolas, monospace;

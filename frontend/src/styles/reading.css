@@ -1,5 +1,6 @@
 .reading-sheet {
   color-scheme: light;
+  --accent-contrast: #ffffff; --text-default: var(--text-body);
   --surface-0: #fffdf7; --surface-1: #fffdf7; --surface-2: #eeede6; --surface-inset: #f2f0e8;
   --border-soft: #d6d3c8; --border-strong: #aaa99d; --text-strong: #1e2b2b; --text-body: #34423e; --text-muted: #65706a;
   --accent-primary: #365e50; --accent-primary-strong: #284b3e; --accent-secondary: #e1e7db; --accent-secondary-strong: #ccd7c4; --danger-strong: #a23b35;
