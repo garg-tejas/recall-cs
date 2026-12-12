@@ -219,3 +219,31 @@ def test_get_stats_counts_per_topic():
     assert cn_stats["due_today"] == 0
     assert cn_stats["overdue"] == 0
 
+
+
+def test_new_cards_follow_path_rank_before_card_id():
+    svc = QuizService()
+    topic = _make_topic("os", 1)
+    early, late = _make_card(1, topic), _make_card(2, topic)
+    rank = {1: 5, 2: 0}
+
+    selected = svc.get_next_cards(
+        user_id=1,
+        cards=[early, late],
+        review_states=[],
+        limit=1,
+        new_card_rank=lambda card: rank[card.id],
+    )
+
+    assert [c.id for c in selected] == [2]
+
+
+def test_variants_are_not_selected_as_cards():
+    svc = QuizService()
+    topic = _make_topic("os", 1)
+    canonical, variant = _make_card(1, topic), _make_card(2, topic)
+    variant.variant_of_card_id = 1
+
+    selected = svc.get_next_cards(user_id=1, cards=[canonical, variant], review_states=[])
+
+    assert [c.id for c in selected] == [1]

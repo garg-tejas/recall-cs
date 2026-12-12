@@ -187,6 +187,7 @@ class QuizSessionService:
             review_states=review_states,
             topics=topics,
             limit=limit,
+            new_card_rank=_card_path_rank,
         )
         selected.sort(
             key=lambda card: (

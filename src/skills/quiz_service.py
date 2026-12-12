@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass
-from typing import Iterable, List, Optional, Sequence, cast
+from typing import Callable, Iterable, List, Optional, Sequence, cast
 
 from src.db.models import Card, ReviewAttempt, ReviewState, Topic
 from src.skills.scheduler import SM2Scheduler, SupportsSM2State
@@ -38,14 +38,18 @@ class QuizService:
         topics: Optional[Sequence[str]] = None,
         limit: Optional[int] = None,
         now: Optional[dt.datetime] = None,
+        new_card_rank: Optional[Callable[[Card], int]] = None,
     ) -> List[Card]:
         """
         Select the next set of cards for a user.
 
         Strategy:
         - Prioritize cards with due `ReviewState` (due_at <= now).
-        - Fill remaining slots with new cards (no ReviewState for this user).
+        - Fill remaining slots with new cards (no ReviewState for this user),
+          earliest `new_card_rank` first (then card id) so the learning path
+          decides which new material is introduced.
         - Optionally filter by topic names (Topic.name).
+        - Variants are alternate wordings of a canonical card, never candidates.
         """
         if limit is None or limit <= 0:
             limit = self.config.default_limit
@@ -64,6 +68,8 @@ class QuizService:
         # Accept either Topic.name (e.g. "cn") or Card.topic_key (e.g. "cn:core").
         filtered_cards: List[Card] = []
         for card in cards:
+            if getattr(card, "variant_of_card_id", None) is not None:
+                continue
             if topic_filter is None:
                 filtered_cards.append(card)
             else:
@@ -90,14 +96,10 @@ class QuizService:
                 return due_cards
 
         # 2) New cards: cards with no ReviewState for this user.
-        new_cards: List[Card] = []
-        for card in filtered_cards:
-            if card.id not in user_states:
-                new_cards.append(card)
-                if len(due_cards) + len(new_cards) >= limit:
-                    break
+        unseen = [card for card in filtered_cards if card.id not in user_states]
+        unseen.sort(key=lambda card: (new_card_rank(card) if new_card_rank else 0, card.id))
 
-        return due_cards + new_cards
+        return due_cards + unseen[: limit - len(due_cards)]
 
     def record_attempt(
         self,
