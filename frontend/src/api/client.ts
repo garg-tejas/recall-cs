@@ -2,7 +2,7 @@
  * API client with Bearer token authentication and automatic refresh on 401.
  */
 
-const API_BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000'
+const API_BASE_URL = import.meta.env?.VITE_API_URL || 'http://localhost:8000'
 
 export interface ApiError {
   detail: string
@@ -19,6 +19,11 @@ class TokenStorage {
   setTokens(accessToken: string, refreshToken: string) {
     this.accessToken = accessToken
     this.refreshToken = refreshToken
+  }
+
+  /** Replace the access token without touching the refresh token. */
+  setAccessToken(accessToken: string) {
+    this.accessToken = accessToken
   }
 
   getAccessToken(): string | null {
@@ -44,6 +49,35 @@ let onAuthFailure: (() => void) | null = null
 
 export function setAuthFailureHandler(handler: () => void) {
   onAuthFailure = handler
+}
+
+/**
+ * Obtains fresh tokens without a refresh token (the identity provider session is
+ * exchanged again). Used after a reload, when only the access token survives.
+ */
+type Reauthenticate = () => Promise<{ access_token: string; refresh_token: string } | null>
+let reauthenticate: Reauthenticate | null = null
+
+export function setReauthenticateHandler(handler: Reauthenticate | null) {
+  reauthenticate = handler
+}
+
+/** Shared by concurrent 401s so the token is renewed once. */
+let renewal: Promise<string | null> | null = null
+
+function renewAccessToken(): Promise<string | null> {
+  renewal ??= refreshAccessToken()
+    .then(async (token) => {
+      if (token || !reauthenticate) return token
+      const tokens = await reauthenticate()
+      if (!tokens) return null
+      tokenStorage.setTokens(tokens.access_token, tokens.refresh_token)
+      return tokens.access_token
+    })
+    .finally(() => {
+      renewal = null
+    })
+  return renewal
 }
 
 /**
@@ -81,58 +115,65 @@ async function refreshAccessToken(): Promise<string | null> {
   }
 }
 
+/** FastAPI's `detail` is a string, or a list of validation errors. */
+export function describeDetail(detail: unknown): string {
+  if (typeof detail === 'string') return detail
+  if (Array.isArray(detail)) {
+    return detail
+      .map((item) => (item && typeof item.msg === 'string' ? item.msg : null))
+      .filter((msg): msg is string => msg !== null)
+      .join('; ')
+  }
+  return ''
+}
+
 /**
- * Makes an authenticated API request with automatic token refresh on 401.
+ * fetch with the Bearer token. On 401 the token is renewed (refresh token, else
+ * re-exchange) and the request retried once; if renewal fails the user is signed out.
+ */
+export async function authorizedFetch(
+  endpoint: string,
+  options: RequestInit = {}
+): Promise<Response> {
+  const accessToken = tokenStorage.getAccessToken()
+  const send = (token: string | null) =>
+    fetch(`${API_BASE_URL}${endpoint}`, {
+      ...options,
+      headers: {
+        'Content-Type': 'application/json',
+        ...(options.headers as Record<string, string>),
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+    })
+
+  const response = await send(accessToken)
+  if (response.status !== 401 || !(accessToken || tokenStorage.getRefreshToken())) {
+    return response
+  }
+
+  const renewed = await renewAccessToken()
+  if (!renewed) {
+    tokenStorage.clear()
+    onAuthFailure?.()
+    throw new Error('Authentication failed')
+  }
+  return send(renewed)
+}
+
+/**
+ * Makes an authenticated JSON API request.
  */
 export async function apiRequest<T>(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<T> {
-  const accessToken = tokenStorage.getAccessToken()
-
-  const headers: Record<string, string> = {
-    'Content-Type': 'application/json',
-    ...(options.headers as Record<string, string>),
-  }
-
-  if (accessToken) {
-    headers['Authorization'] = `Bearer ${accessToken}`
-  }
-
-  let response = await fetch(`${API_BASE_URL}${endpoint}`, {
-    ...options,
-    headers,
-  })
-
-  // If 401 and we have a refresh token, try to refresh and retry once
-  if (response.status === 401 && tokenStorage.getRefreshToken()) {
-    const newAccessToken = await refreshAccessToken()
-    if (newAccessToken) {
-      // Retry the original request with the new token
-      const retryHeaders: Record<string, string> = {
-        'Content-Type': 'application/json',
-        ...(options.headers as Record<string, string>),
-        'Authorization': `Bearer ${newAccessToken}`,
-      }
-      response = await fetch(`${API_BASE_URL}${endpoint}`, {
-        ...options,
-        headers: retryHeaders,
-      })
-    } else {
-      // Refresh failed, clear tokens and trigger auth failure handler
-      tokenStorage.clear()
-      if (onAuthFailure) {
-        onAuthFailure()
-      }
-      throw new Error('Authentication failed')
-    }
-  }
+  const response = await authorizedFetch(endpoint, options)
 
   if (!response.ok) {
     let errorDetail: string
     try {
       const errorData = await response.json()
-      errorDetail = errorData.detail || `HTTP ${response.status}`
+      errorDetail = describeDetail(errorData.detail) || `HTTP ${response.status}`
     } catch {
       errorDetail = `HTTP ${response.status}: ${response.statusText}`
     }
@@ -159,6 +200,7 @@ export const tokenManager = {
   setTokens: (accessToken: string, refreshToken: string) => {
     tokenStorage.setTokens(accessToken, refreshToken)
   },
+  setAccessToken: (accessToken: string) => tokenStorage.setAccessToken(accessToken),
   getAccessToken: () => tokenStorage.getAccessToken(),
   getRefreshToken: () => tokenStorage.getRefreshToken(),
   clear: () => tokenStorage.clear(),

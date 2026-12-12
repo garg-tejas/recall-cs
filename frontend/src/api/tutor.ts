@@ -2,7 +2,7 @@
  * Tutor API endpoints.
  */
 
-import { apiRequest, tokenManager } from './client'
+import { apiRequest, authorizedFetch, describeDetail } from './client'
 import { readTutorStream } from '../lib/tutor-stream'
 import type { TutorStreamCompletion } from '../lib/tutor-stream'
 import type {
@@ -52,15 +52,15 @@ export async function tutorChatStream(
   onToken: (token: string) => void,
   signal?: AbortSignal,
 ): Promise<TutorStreamCompletion> {
-  const accessToken = tokenManager.getAccessToken()
-  const headers: Record<string, string> = { 'Content-Type': 'application/json', Accept: 'text/event-stream' }
-  if (accessToken) headers.Authorization = `Bearer ${accessToken}`
-  const response = await fetch(`${import.meta.env.VITE_API_URL || 'http://localhost:8000'}/api/tutor/chat/stream`, {
-    method: 'POST', headers, body: JSON.stringify(data), signal,
+  const response = await authorizedFetch('/api/tutor/chat/stream', {
+    method: 'POST',
+    headers: { Accept: 'text/event-stream' },
+    body: JSON.stringify(data),
+    signal,
   })
   if (!response.ok) {
     const errorData = await response.json().catch(() => ({}))
-    throw new Error(typeof errorData.detail === 'string' ? errorData.detail : `HTTP ${response.status}`)
+    throw new Error(describeDetail(errorData.detail) || `HTTP ${response.status}`)
   }
   if (!response.headers.get('content-type')?.toLowerCase().includes('text/event-stream')) {
     await response.body?.cancel().catch(() => undefined)

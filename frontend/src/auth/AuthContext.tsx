@@ -3,7 +3,7 @@ import React, { createContext, useContext, useEffect, useMemo, useRef, useState 
 import { useAuth as useClerkAuth } from '@clerk/react'
 
 import { clerkLogin, getMe, logout } from '../api/auth'
-import { setAuthFailureHandler, tokenManager } from '../api/client'
+import { setAuthFailureHandler, setReauthenticateHandler, tokenManager } from '../api/client'
 import type { TokenResponse, UserOut } from '../api/types'
 
 type AuthStatus = 'unknown' | 'authenticated' | 'unauthenticated'
@@ -46,6 +46,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('unknown')
 
   const clerkAuth = useClerkAuth()
+  const clerkRef = useRef(clerkAuth)
+  clerkRef.current = clerkAuth
   const exchangeAttempted = useRef(false)
 
   const clearSession = async () => {
@@ -60,6 +62,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setStatus('unauthenticated')
     tokenManager.clear()
     writeStoredToken(ACCESS_KEY, null)
+    // Without this, a signed-in Clerk session would immediately log the user back in.
+    if (clerkRef.current.isSignedIn) {
+      try {
+        await clerkRef.current.signOut()
+      } catch {
+        // ignore — the local session is already cleared
+      }
+    }
   }
 
   const setTokenPair = (tokens: TokenResponse) => {
@@ -82,10 +92,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setStatus('authenticated')
   }
 
-  // On mount: ensure tokenManager has whatever we stored.
+  // Keep tokenManager in step with the stored access token. The in-memory refresh
+  // token must survive this, so only the access token is replaced.
   useEffect(() => {
     if (accessToken) {
-      tokenManager.setTokens(accessToken, '')
+      tokenManager.setAccessToken(accessToken)
     } else {
       tokenManager.clear()
     }
@@ -96,6 +107,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     setAuthFailureHandler(() => {
       void clearSession()
     })
+    // After a reload the refresh token is gone; renew by exchanging the Clerk session.
+    setReauthenticateHandler(async () => {
+      const clerk = clerkRef.current
+      if (!clerk.isSignedIn) return null
+      try {
+        const sessionToken = await clerk.getToken()
+        if (!sessionToken) return null
+        const tokens = await clerkLogin({ session_token: sessionToken })
+        setAccessToken(tokens.access_token)
+        writeStoredToken(ACCESS_KEY, tokens.access_token)
+        return tokens
+      } catch {
+        return null
+      }
+    })
+    return () => setReauthenticateHandler(null)
   }, [])
 
   // Validate existing tokens by fetching /me whenever accessToken changes.
@@ -112,7 +139,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         }
         return
       }
-      tokenManager.setTokens(accessToken, '')
+      tokenManager.setAccessToken(accessToken)
       try {
         const me = await getMe()
         if (cancelled) return
