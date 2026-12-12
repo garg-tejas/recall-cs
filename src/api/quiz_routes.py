@@ -4,7 +4,7 @@ import datetime as dt
 from typing import Annotated, List, Sequence
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
-from sqlalchemy import func, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -139,23 +139,29 @@ async def list_topics(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_active_user)],
 ) -> List[TopicStats]:
-    result = await db.execute(
-        select(Topic.name, func.count(Card.id))
-        .join(Card, Card.topic_id == Topic.id)
-        .group_by(Topic.name)
-        .order_by(Topic.name)
+    cards = (
+        (await db.execute(select(Card).join(Topic).options(selectinload(Card.topic))))
+        .scalars()
+        .unique()
+        .all()
     )
-    rows = result.all()
-
+    review_states = (
+        (await db.execute(select(ReviewState).where(ReviewState.user_id == current_user.id)))
+        .scalars()
+        .all()
+    )
+    stats = QuizService().get_stats(
+        user_id=current_user.id, cards=cards, review_states=review_states
+    )
     return [
         TopicStats(
-            topic=name,
-            total=count,
-            learned=0,
-            due_today=0,
-            overdue=0,
+            topic=entry["topic"],
+            total=entry["total"],
+            learned=entry["learned"],
+            due_today=entry["due_today"],
+            overdue=entry["overdue"],
         )
-        for name, count in rows
+        for entry in sorted(stats, key=lambda e: e["topic"])
     ]
 
 
@@ -271,14 +277,16 @@ async def answer_quiz_session(
     if session_service is None:
         raise HTTPException(status_code=503, detail="Quiz service not initialized")
     try:
-        outcome = await session_service.submit_current_answer(
-            db=db,
-            state=state,
-            card_id=payload.card_id,
-            user_answer=payload.user_answer,
-            response_time_ms=payload.response_time_ms,
-            action=payload.action,
-        )
+        # Serialise per session so a double submit cannot record the same card twice.
+        async with state.lock:
+            outcome = await session_service.submit_current_answer(
+                db=db,
+                state=state,
+                card_id=payload.card_id,
+                user_answer=payload.user_answer,
+                response_time_ms=payload.response_time_ms,
+                action=payload.action,
+            )
     except GradingError as exc:
         raise HTTPException(
             status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
@@ -327,10 +335,11 @@ async def skip_quiz_session_card(
     if session_service is None:
         raise HTTPException(status_code=503, detail="Quiz service not initialized")
     try:
-        next_card = await session_service.skip_current_card(
-            db=db,
-            state=state,
-        )
+        async with state.lock:
+            next_card = await session_service.skip_current_card(
+                db=db,
+                state=state,
+            )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 

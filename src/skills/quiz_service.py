@@ -185,6 +185,8 @@ class QuizService:
         topic_for_card: dict[int, Optional[str]] = {}
 
         for card in cards:
+            if getattr(card, "variant_of_card_id", None) is not None:
+                continue
             name = _topic_name(card)
             if topic_filter is not None and name not in topic_filter:
                 continue

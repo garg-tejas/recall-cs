@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import logging
 import uuid
@@ -44,6 +45,7 @@ class QuizSessionState:
     served_card_ids_by_index: Dict[int, int] = field(default_factory=dict)
     path_nodes: List[PathNode] = field(default_factory=list)
     cursor: int = 0
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock, repr=False)
     created_at: dt.datetime = field(
         default_factory=lambda: dt.datetime.now(dt.timezone.utc)
     )
