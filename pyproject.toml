@@ -8,7 +8,6 @@ dependencies = [
     "fastapi>=0.104.0",
     "openai>=1.0.0",
     "python-dotenv>=1.2.2",
-    "pytest>=9.0.3",
     "rank-bm25>=0.2.2",
     "requests>=2.33.0",
     "sentence-transformers>=3.0.0",
@@ -78,4 +77,7 @@ explicit = true
 [dependency-groups]
 dev = [
     "pip-audit>=2.10.0",
+    "pytest>=9.0.3",
+    "aiosqlite>=0.20.0",
+    "ruff>=0.6.0",
 ]

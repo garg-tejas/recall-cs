@@ -11,8 +11,9 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from sqlalchemy import desc, select
+from sqlalchemy import desc, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from src.api.tutor_models import (
     ChatMessageOut,
@@ -48,15 +49,15 @@ async def list_conversations(
 ) -> ConversationListResponse:
     """List all conversations for the current user."""
     result = await db.execute(
-        select(Conversation)
+        select(Conversation, func.count(ChatMessage.id))
+        .outerjoin(ChatMessage, ChatMessage.conversation_id == Conversation.id)
         .where(Conversation.user_id == current_user.id)
+        .group_by(Conversation.id)
         .order_by(desc(Conversation.updated_at))
     )
-    conversations = result.scalars().all()
 
     out = []
-    for conv in conversations:
-        msg_count = len(conv.messages) if conv.messages else 0
+    for conv, msg_count in result.all():
         out.append(
             ConversationOut(
                 id=conv.id,
@@ -107,7 +108,9 @@ async def get_conversation(
 ) -> ConversationDetailOut:
     """Get a single conversation with all messages."""
     result = await db.execute(
-        select(Conversation).where(
+        select(Conversation)
+        .options(selectinload(Conversation.messages))
+        .where(
             Conversation.id == conversation_id,
             Conversation.user_id == current_user.id,
         )
@@ -151,7 +154,9 @@ async def delete_conversation(
 ) -> dict:
     """Delete a conversation and all its messages."""
     result = await db.execute(
-        select(Conversation).where(
+        select(Conversation)
+        .options(selectinload(Conversation.messages))
+        .where(
             Conversation.id == conversation_id,
             Conversation.user_id == current_user.id,
         )
@@ -178,7 +183,9 @@ async def _load_conversation_history(
         return None, []
 
     result = await db.execute(
-        select(Conversation).where(
+        select(Conversation)
+        .options(selectinload(Conversation.messages))
+        .where(
             Conversation.id == conversation_id,
             Conversation.user_id == user_id,
         )

@@ -9,6 +9,7 @@ from typing import Any, Optional
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from src.db.models import Card, ReviewAttempt
 from src.llm import create_client
@@ -80,6 +81,7 @@ class VariantGenerator:
         now = now or dt.datetime.now(dt.timezone.utc)
         variants_result = await db.execute(
             select(Card)
+            .options(selectinload(Card.topic))
             .where(Card.variant_of_card_id == canonical_card.id)
             .order_by(Card.created_at.desc(), Card.id.desc())
         )
