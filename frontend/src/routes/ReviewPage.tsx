@@ -376,6 +376,7 @@ export default function ReviewPage() {
       } else {
         setCurrentCard(null)
         setResult(null)
+        if (sessionAttempts.length > 0) finishAndNavigateSummary()
       }
     } catch (err) {
       const apiErr = err as ApiError

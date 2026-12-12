@@ -3,6 +3,8 @@ import type { QuizCard } from '../../api/types'
 import Button from '../ui/Button'
 import Textarea from '../ui/Textarea'
 
+const MAX_ANSWER_CHARS = 4000 // matches the API's limit on user_answer
+
 export interface ReviewWorkspaceProps {
   card: QuizCard
   answer: string
@@ -27,7 +29,7 @@ export default function ReviewWorkspace({ card, answer, onAnswer, submitted, bus
     <section className="review-compose">
       <header><span className="study-label">02 / Explain</span><span className="review-compose__count">{answer.length} characters</span></header>
       <form onSubmit={onSubmit} className="review-compose__form">
-        <Textarea label="Your explanation" value={answer} onChange={(event) => onAnswer(event.target.value)} rows={8} required disabled={submitted || busy} placeholder="Start with the key idea. Add the mechanism, then an example or a trade-off…" />
+        <Textarea label="Your explanation" value={answer} onChange={(event) => onAnswer(event.target.value)} rows={8} required maxLength={MAX_ANSWER_CHARS} hint={`${answer.length} / ${MAX_ANSWER_CHARS}`} disabled={submitted || busy} placeholder="Start with the key idea. Add the mechanism, then an example or a trade-off…" />
         <div className="review-compose__actions">
           <Button type="submit" disabled={busy || submitted || !canSubmit || !answer.trim()} loading={busy} loadingLabel="Checking…">Check my answer</Button>
           <Button type="button" variant="secondary" disabled={busy || submitted || !canSubmit} onClick={onDontKnow}>I don't know yet</Button>
