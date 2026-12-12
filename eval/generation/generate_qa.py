@@ -10,7 +10,7 @@ from typing import Dict, List, Literal, Optional
 
 from src.llm.client import LLMClient
 from src.rag.index import ChunkRecord
-from .interview_quality import assess_interview_quality
+from src.skills.interview_quality import assess_interview_quality
 from .llm_review import review_questions_with_llm
 from .prompts import build_qa_generation_prompt
 

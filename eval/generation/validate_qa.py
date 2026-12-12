@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 from typing import Dict, List, Optional, Set
 
-from .interview_quality import assess_interview_quality
+from src.skills.interview_quality import assess_interview_quality
 from src.rag import HybridSearcher, load_chunks
 
 

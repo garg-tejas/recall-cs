@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from eval.generation.chunk_selector import score_chunk_qa_potential
-from eval.generation.interview_quality import assess_interview_quality
+from src.skills.interview_quality import assess_interview_quality
 from eval.generation.validate_qa import validate_question
 from src.rag.index import ChunkRecord
 

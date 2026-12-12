@@ -32,16 +32,18 @@ DATABASE_URL=postgresql+asyncpg://csrag:csrag@localhost:5432/cs_rag
 
 ### 4. Start PostgreSQL (Docker)
 
-If you do not already have Postgres running, start a container:
+If you do not already have Postgres running, start a container. It must be the pgvector image (plain `postgres` has no `vector` extension and the migrations will fail):
 
 ```bash
-docker run --name csrag-postgres `
-  -e POSTGRES_USER=csrag `
-  -e POSTGRES_PASSWORD=csrag `
-  -e POSTGRES_DB=cs_rag `
-  -p 5432:5432 `
-  -d postgres:16
+docker run --name csrag-postgres \
+  -e POSTGRES_USER=csrag \
+  -e POSTGRES_PASSWORD=csrag \
+  -e POSTGRES_DB=cs_rag \
+  -p 5432:5432 \
+  -d pgvector/pgvector:pg16
 ```
+
+Or use `docker compose up db`, which uses the same image.
 
 On subsequent runs:
 

@@ -17,7 +17,7 @@ from typing import Dict, List
 
 from src.llm.client import create_client
 
-from .interview_quality import assess_interview_quality
+from src.skills.interview_quality import assess_interview_quality
 from .llm_review import LLMBatchScoreOutcome, score_questions_batch_with_llm
 
 

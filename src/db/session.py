@@ -5,6 +5,8 @@ from typing import AsyncGenerator
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 
+from .url import to_async_url
+
 
 def _get_database_url() -> str:
     """
@@ -19,7 +21,7 @@ def _get_database_url() -> str:
             "DATABASE_URL environment variable is required. "
             "Example: postgresql+asyncpg://user:pass@localhost:5432/cs_rag"
         )
-    return url
+    return to_async_url(url)
 
 
 DATABASE_URL = _get_database_url()

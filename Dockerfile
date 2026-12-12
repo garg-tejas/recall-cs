@@ -32,5 +32,8 @@ ENV PATH="/app/.venv/bin:$PATH"
 EXPOSE 8000
 
 # Run migrations then start server via entrypoint script.
-RUN sed -i 's/\r$//' entrypoint.sh && chmod +x entrypoint.sh
+RUN sed -i 's/\r$//' entrypoint.sh && chmod +x entrypoint.sh \
+    && useradd --system --create-home --uid 10001 app && chown -R app /app
+USER app
+
 CMD ["sh", "./entrypoint.sh"]

@@ -1,11 +1,9 @@
-# DigitalOcean App Platform spec
-# Place this file in your repo root and use it with `doctl apps create --spec .do/app.yaml`
-# or paste it into the DO App Platform web UI.
-#
-# This spec deploys: PostgreSQL (managed) + Backend (FastAPI) + Frontend (static)
-# For the frontend, you can also deploy separately to Vercel and just set BACKEND_CORS_ORIGINS.
+# DigitalOcean App Platform spec: managed PostgreSQL + FastAPI backend + static frontend.
+# Create with `doctl apps create --spec .do/app.yaml`, then fill in the SECRET values in the dashboard.
+# DATABASE_URL is injected as postgresql://...?sslmode=require; src/db/url.py converts it for asyncpg.
+# pgvector must be enabled on the database (CREATE EXTENSION vector) before the first migration.
 
-name: corecs-interview-lab
+name: recall-cs
 region: nyc
 
 services:
@@ -13,58 +11,58 @@ services:
     source_dir: /
     dockerfile_path: Dockerfile
     github:
-      repo: garg-tejas/Synthetix-CS
+      repo: garg-tejas/recall-cs
       branch: main
       deploy_on_push: true
     http_port: 8000
-    instance_count: 1
-    instance_size_slug: basic-xxs
+    instance_count: 1 # quiz/chat sessions live in process memory: keep a single instance
+    instance_size_slug: basic-xs
     health_check:
-      http_path: /api/health
+      http_path: /api/readyz
       port: 8000
-      initial_delay_seconds: 30
+      initial_delay_seconds: 120 # embedding models load in the background
       period_seconds: 20
       timeout_seconds: 10
       failure_threshold: 10
     envs:
       - key: APP_ENV
         value: production
+      - key: FORWARDED_ALLOW_IPS
+        value: "*" # trust the platform proxy so rate limits see the client IP
       - key: DATABASE_URL
         scope: RUN_TIME
         value: ${db.DATABASE_URL}
       - key: LLM_BASE_URL
         value: https://api.z.ai/api/paas/v4/
       - key: LLM_API_KEY
-        value: your-zai-key
+        type: SECRET
       - key: LLM_MODEL
         value: glm-4.7-flash
       - key: HF_ROUTER_API_KEY
-        value: your-hf-token
+        type: SECRET
       - key: HF_ROUTER_MODEL
         value: MiniMaxAI/MiniMax-M2.7:fireworks-ai
       - key: HF_ROUTER_BASE_URL
         value: https://router.huggingface.co/v1
       - key: JWT_SECRET
-        generate: SECRET_KEY
-        scope: RUN_TIME
+        type: SECRET
       - key: JWT_ALGORITHM
         value: HS256
-      - key: ACCESS_TOKEN_EXPIRE_MINUTES
-        value: "30"
-      - key: REFRESH_TOKEN_EXPIRE_DAYS
-        value: "7"
+      - key: CLERK_SECRET_KEY
+        type: SECRET
+      - key: CLERK_ISSUER
+        value: https://your-instance.clerk.accounts.dev
       - key: BACKEND_CORS_ORIGINS
         value: https://your-frontend-domain.com
     routes:
       - path: /api
-    # If you want the backend to also serve the frontend static build:
-    #   - path: /
+      - path: /auth
 
   - name: frontend
     source_dir: /frontend
     dockerfile_path: Dockerfile
     github:
-      repo: garg-tejas/Synthetix-CS
+      repo: garg-tejas/recall-cs
       branch: main
       deploy_on_push: true
     http_port: 5173
@@ -72,22 +70,18 @@ services:
     instance_size_slug: basic-xxs
     envs:
       - key: VITE_API_URL
+        scope: BUILD_TIME
         value: https://your-backend-domain.com
       - key: VITE_CLERK_PUBLISHABLE_KEY
-        value: your-clerk-pk
+        scope: BUILD_TIME
+        value: your-clerk-publishable-key
+    routes:
+      - path: /
 
-# Alternatively, deploy frontend to Vercel and remove the frontend service above.
-# Just set BACKEND_CORS_ORIGINS in the backend to your Vercel domain.
-
-# Database options:
-# Option A: DO Managed PostgreSQL (recommended, supports pgvector)
 databases:
   - name: db
     engine: PG
     version: "16"
-    size: basic-xs
+    size: db-s-1vcpu-1gb
     num_nodes: 1
     production: false
-
-# Option B: Use external DB (Supabase / Neon)
-# Remove the `databases:` block above and set DATABASE_URL manually in backend envs.
