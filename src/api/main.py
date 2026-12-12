@@ -21,11 +21,13 @@ from src.auth.routes import router as auth_router
 from src.skills.session_service import QuizSessionService
 
 from .deps import build_agent_and_chunks, build_tutor_agent
+from .observability import RequestLogMiddleware, configure_logging
 from .quiz_routes import router as quiz_router
 from .rate_limit import limiter
 from .routes import router
 from .tutor_routes import router as tutor_router
 
+configure_logging()
 logger = logging.getLogger(__name__)
 
 
@@ -149,6 +151,7 @@ app.state.quiz_session_max = _get_env_int("QUIZ_SESSION_MAX", 2000)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SecurityHeadersMiddleware)
+app.add_middleware(RequestLogMiddleware)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=cors_origins,

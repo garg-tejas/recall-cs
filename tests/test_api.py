@@ -68,3 +68,33 @@ def test_clear_conversation(authed: TestClient) -> None:
     r = authed.delete("/api/conversation?conversation_id=default")
     assert r.status_code == 200
     assert r.json() == {"ok": True, "conversation_id": "default"}
+
+
+def test_responses_carry_a_request_id(anon: TestClient) -> None:
+    assert anon.get("/api/health").headers["X-Request-ID"]
+    assert anon.get("/api/health", headers={"X-Request-ID": "abc123"}).headers["X-Request-ID"] == "abc123"
+
+
+class _FailingDb:
+    async def execute(self, *_args, **_kwargs):
+        raise RuntimeError("db down")
+
+
+class _OkDb:
+    async def execute(self, *_args, **_kwargs):
+        return None
+
+
+@pytest.mark.parametrize(("db", "expected"), [(_FailingDb(), "database_unavailable"), (_OkDb(), "ready")])
+def test_readyz_checks_the_database(anon: TestClient, db, expected: str) -> None:
+    from src.db.session import get_db
+
+    app.state.agent = app.state.retriever = object()
+    app.state.chunks_loaded = 3
+    app.dependency_overrides[get_db] = lambda: db
+    try:
+        assert anon.get("/api/readyz").json()["status"] == expected
+    finally:
+        app.dependency_overrides.clear()
+        app.state.agent = app.state.retriever = None
+        app.state.chunks_loaded = 0

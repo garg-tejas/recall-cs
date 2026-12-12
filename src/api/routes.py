@@ -11,11 +11,14 @@ from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.api.rate_limit import limiter
 from src.api.streaming import chunk_summaries, sse_event, stream_tokens
 from src.auth.dependencies import get_current_active_user
 from src.db.models import User
+from src.db.session import get_db
 from src.generation import extract_citations
 from src.llm import LLMError
 from src.orchestrator import ConversationMemory
@@ -93,13 +96,23 @@ async def health(request: Request) -> HealthResponse:
 
 
 @router.get("/readyz", response_model=None)
-async def readyz(request: Request) -> dict | JSONResponse:
-    """Readiness probe — checks chunks loaded and basic app state."""
+async def readyz(
+    request: Request, db: Annotated[AsyncSession, Depends(get_db)]
+) -> dict | JSONResponse:
+    """Readiness probe: index loaded and the database answers."""
     agent, retriever, _, chunks_loaded = _get_state(request)
     if agent is None or retriever is None or chunks_loaded == 0:
         return JSONResponse(
             status_code=503,
             content={"status": "not_ready", "chunks_loaded": chunks_loaded},
+        )
+    try:
+        await db.execute(text("SELECT 1"))
+    except Exception:
+        logger.exception("Readiness database check failed")
+        return JSONResponse(
+            status_code=503,
+            content={"status": "database_unavailable", "chunks_loaded": chunks_loaded},
         )
     return {"status": "ready", "chunks_loaded": chunks_loaded}
 
