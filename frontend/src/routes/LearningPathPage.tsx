@@ -3,7 +3,7 @@ import { useLocation, useNavigate } from 'react-router-dom'
 
 import type { ApiError } from '../api/client'
 import { finishQuizSession, startQuizSession } from '../api/quiz'
-import type { LearningPathNode, QuizCard, SessionProgress } from '../api/types'
+import type { LearningPathNode, QuizCard } from '../api/types'
 import PageHeader from '../components/layout/PageHeader'
 import Badge from '../components/ui/Badge'
 import Button from '../components/ui/Button'
@@ -28,6 +28,9 @@ interface SubjectSWOTSummary {
   subject: string
   buckets: Record<SWOTBucket, LearningPathNode[]>
 }
+
+// Mastery score (0-100) at which a path topic counts as done.
+const MASTERED_AT = 80
 
 function clampLimit(value: number): number {
   return Math.max(1, Math.min(100, Math.round(value)))
@@ -283,7 +286,6 @@ export default function LearningPathPage() {
   const routeState = (location.state as ReviewSessionScopeState | null) ?? null
 
   const [pathNodes, setPathNodes] = useState<LearningPathNode[]>([])
-  const [progress, setProgress] = useState<SessionProgress | null>(null)
   const [currentCard, setCurrentCard] = useState<QuizCard | null>(null)
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
@@ -298,7 +300,6 @@ export default function LearningPathPage() {
     try {
       const preview = await startQuizSession({ topics, subject, limit })
       setPathNodes(preview.path || [])
-      setProgress(preview.progress)
       setCurrentCard(preview.current_card || null)
       // Path preview uses a temporary session only to fetch scoped path metadata.
       void finishQuizSession(preview.session_id).catch(() => undefined)
@@ -323,11 +324,22 @@ export default function LearningPathPage() {
     [routeState?.limit, routeState?.subject, routeState?.topics],
   )
 
+  const masteredKeys = useMemo(
+    () =>
+      new Set(
+        pathNodes
+          .filter((node) => node.mastery_score >= MASTERED_AT)
+          .map((node) => node.topic_key),
+      ),
+    [pathNodes],
+  )
+
+  // The current stage is the first topic that is not yet mastered.
   const currentIndex = useMemo(() => {
     if (pathNodes.length === 0) return -1
-    const pointer = progress?.completed ? pathNodes.length - 1 : progress?.current_index ?? 0
-    return Math.max(0, Math.min(pathNodes.length - 1, pointer))
-  }, [pathNodes.length, progress?.completed, progress?.current_index])
+    const firstOpen = pathNodes.findIndex((node) => !masteredKeys.has(node.topic_key))
+    return firstOpen === -1 ? pathNodes.length - 1 : firstOpen
+  }, [masteredKeys, pathNodes])
 
   const displayNameByTopicKey = useMemo(() => {
     const map = new Map<string, string>()
@@ -339,16 +351,13 @@ export default function LearningPathPage() {
 
   const stageNodes = useMemo<PathStageNode[]>(() => {
     if (pathNodes.length === 0) return []
-    const completedKeys = new Set(
-      pathNodes.slice(0, Math.max(0, currentIndex)).map((node) => node.topic_key),
-    )
     return pathNodes.map((node, index) => {
       const prerequisites = node.prerequisite_topic_keys || []
       const unresolvedPrerequisiteKeys = prerequisites.filter(
-        (topicKey) => !completedKeys.has(topicKey),
+        (topicKey) => !masteredKeys.has(topicKey),
       )
       let status: PathStatus
-      if (index < currentIndex) {
+      if (masteredKeys.has(node.topic_key)) {
         status = 'completed'
       } else if (index === currentIndex) {
         status = 'current'
@@ -359,7 +368,7 @@ export default function LearningPathPage() {
       }
       return { node, index, status, unresolvedPrerequisiteKeys }
     })
-  }, [currentIndex, pathNodes])
+  }, [currentIndex, masteredKeys, pathNodes])
 
   const currentNode = useMemo(
     () => stageNodes.find((entry) => entry.status === 'current') ?? null,
