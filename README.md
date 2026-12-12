@@ -110,6 +110,13 @@ docs/      Architecture and setup guides
 tests/     Backend test suite
 ```
 
+## Operations
+
+- `GET /api/health` is liveness; `GET /api/readyz` is readiness (index loaded and the database answers) and is what the App Platform health check uses.
+- Every response has an `X-Request-ID` header, repeated in the access log. Set `LOG_LEVEL` to change verbosity.
+- Managed `DATABASE_URL` values (`postgres://…?sslmode=require`) are converted for asyncpg automatically.
+- Run a single API instance: quiz and chat session state is in process memory.
+
 ## Quick Start
 
 1. Configure `.env` (Postgres, OpenAI-compatible API key, JWT secret)
@@ -134,4 +141,4 @@ This project was built in focused bursts rather than fixed daily hours — rough
 - Learning path assumes acyclic prerequisite chains; circular concept dependencies fall back to priority-only ordering
 - Quiz and tutor-chat sessions are held in process memory, so they are lost on restart and the API must run as a single worker
 - Accounts are independent; there are no shared study paths
-- The reranker blends raw cross-encoder logits with fused retrieval scores without normalising them, so the blend weight is not well calibrated
+- The reranker blend weight (`alpha = 0.5`) is a default, not tuned against a labelled set

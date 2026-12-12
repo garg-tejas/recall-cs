@@ -1,6 +1,6 @@
 # Architecture
 
-This document describes the CoreCS Interview Lab architecture: how the frontend, API, database, RAG pipeline, and quiz system fit together.
+This document describes the Recall.cs architecture: how the frontend, API, database, RAG pipeline, and quiz system fit together.
 
 ## Overview
 
@@ -179,7 +179,7 @@ erDiagram
         string topic_key
         string difficulty
         string question_type
-        int source_chunk_id FK
+        string source_chunk_id
         json tags
         int variant_of_card_id FK
         string generation_origin
