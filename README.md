@@ -1,144 +1,92 @@
 # Recall.cs
 
-Recall.cs is a full-stack CS interview prep system for OS, DBMS, and Computer Networks. It combines a hybrid RAG assistant with an adaptive quiz engine — you can ask conceptual questions backed by textbook retrieval, and practice recall on a spaced repetition schedule that adapts to your performance.
-
-## Problem
-
-Most interview prep workflows are disconnected:
-
-- Static notes with no retrieval support
-- Random question banks with no memory model
-- No signal-driven way to prioritize what to study next
-
-This creates two concrete gaps: you can read a lot without closing weak topic gaps, and you can answer questions once but still forget them because review timing isn't adaptive.
-
-The engineering challenge was building a system where retrieval quality, grading reliability, and scheduling all work together without any one component becoming a bottleneck.
-
-## Approach
-
-The core architecture has three coupled layers:
-
-1. **Retrieval** — hybrid BM25 + dense search with RRF fusion, intent-aware scoring, and optional cross-encoder reranking. Retrieval quality depends less on any single retriever and more on careful fusion, filtering, and reranking.
-2. **Evaluation** — an offline generation pipeline that produces, grades, and validates question/answer pairs before they ever reach the quiz engine. An LLM grader assigns 0–5 quality scores with rubric-aware feedback during live sessions.
-3. **Scheduling** — SM-2 spaced repetition driven by grader output, layered with a prerequisite-aware learning path that combines graph constraints (topological ordering) with personalized signals (mastery + SWOT buckets).
-
-The backend is FastAPI + async SQLAlchemy on PostgreSQL with pgvector. Frontend is React 19 + TypeScript + Vite. Sign-in is Clerk or email/password; the API issues its own JWT pair either way. LLM calls go through an OpenAI-compatible client: GLM via Z.AI for grading and question variants, and a Hugging Face Router model for the streaming AI tutor.
-
-Benchmark readiness is separate from generated question quality. The question evaluator rejects placeholder answers and missing relevance labels before loading retrieval models, and supports a compute-free `--validate-only` preflight. See [ground-truth curation and validation profiles](eval/dataset/README.md) before reporting retrieval or answer scores.
+Spaced-repetition interview prep for operating systems, databases and computer networks, built on a hybrid-retrieval RAG pipeline. An LLM grades free-text answers against a rubric, SM-2 schedules each card from the grade, and a prerequisite graph with per-user mastery decides what to learn next. A streaming tutor answers questions with citations to the source textbook passages.
 
 ![Architecture](assets/architecture.png)
 
-## Iterations
+## System
 
-**Retrieval**
+| Layer | What it does |
+| --- | --- |
+| Retrieval | BM25 + dense (pgvector) candidates fused with Reciprocal Rank Fusion, intent-aware rescoring, noise filtering, cross-encoder rerank |
+| Grading | Rubric prompt per question type, strict JSON validation, one corrective retry, atomic-fact checklist |
+| Scheduling | SM-2 with a proportional lapse reset; due cards first, then new cards in learning-path order |
+| Learning path | Topological order over a validated prerequisite graph, re-weighted by mastery and SWOT bucket |
+| Tutor | SSE token streaming, persisted conversations, subject-scoped retrieval, inline citations |
+| Content pipeline | Generate → LLM score → structural quality gate → seed; only validated cards reach users |
 
-Started with pure dense retrieval using `all-MiniLM-L6-v2`. Results were reasonable for factual queries but poor on definition-seeking questions — chunks about "what X is" weren't ranking above procedural chunks. Added BM25 as a sparse layer and fused scores with RRF. That improved recall significantly. The next issue was noise: reference sections, exercise chunks, and bibliography-style content were surfacing in results. Added a noise filter pass before final ranking. Last addition was intent detection — boosting definition chunks 1.5× for definition queries, penalizing negating chunks 0.25× — which had an outsized impact for a small amount of code.
+Stack: Python 3.12, FastAPI, async SQLAlchemy 2 + asyncpg, PostgreSQL + pgvector, Alembic, sentence-transformers, React 19 + TypeScript + Vite, Clerk, uv, pnpm, GitHub Actions.
 
-**Grading pipeline**
+## Retrieval
 
-Early grading treated every LLM failure as a result: a provider error or malformed JSON came back as an empty string and was still scored, which silently moved the card's review schedule. Now the client retries rate limits, timeouts and 5xx with backoff, the grader validates the reply (JSON object, integer `score_0_5` in 0–5) and retries once with a reminder, and if there is still no valid grade the answer endpoint returns 503 without recording anything or advancing the session. The lesson: never let an LLM failure turn into data.
+- **Candidates:** `rank_bm25` over chunk text and `all-MiniLM-L6-v2` embeddings stored as native `vector(384)` columns, searched in Postgres. BM25 keeps short domain terms (`os`, `ip`, `db`).
+- **Fusion:** RRF, `1 / (k + rank)` with `k = 60`; candidate depth `max(3 · top_k, candidate_k)`.
+- **Intent-aware scoring:** a query analyzer classifies definition, procedural and comparative intent; definition chunks get ×1.5 on definition queries and chunks that negate the queried concept get ×0.25. Reference, exercise and bibliography chunks are dropped before ranking.
+- **Subject scoping:** chunks carry a subject, and tutor conversations restrict retrieval to it.
+- **Rerank:** `cross-encoder/ms-marco-MiniLM-L-6-v2`. Retrieval scores are taken relative to the best candidate and cross-encoder logits go through a sigmoid, so both sit on a 0–1 scale before the `alpha` blend.
+- **Query handling:** follow-ups are rewritten into standalone questions from the conversation; compound questions ("what is X and how does Y work") are split into sub-queries and their results merged, while "TCP and UDP" stays one query.
+- **HyDE** and query rewriting are available behind `RAGConfig` flags.
 
-**Learning path**
+## Grading
 
-First version was pure topological ordering of prerequisites. That gave a logical order but ignored what the user actually knew. Added per-topic mastery signals and SWOT buckets (weakness/threat/opportunity/strength) that shift priority scores on top of the topological order. Topics the user scores poorly on get a +28 deficit bonus; topics with solid mastery get +4. The combination of graph constraints and personalized signals makes the path meaningfully different per user.
+- The LLM client retries rate limits, timeouts, connection errors and 5xx with exponential backoff and jitter, and raises a typed `LLMError` instead of returning empty text.
+- The grader requires a JSON object with an integer `score_0_5` in 0–5, retries once with a corrective note, and otherwise raises `GradingError`. The answer endpoint then returns `503` and records nothing, so the review state only ever changes on a valid grade.
+- Rubrics differ by question type (definition, procedural, comparative, factual) and can include the card's atomic facts. The learner's answer is fenced in tags and the prompt tells the model not to follow instructions inside it.
+- Grading runs off the event loop, and answers within a session are serialised so a double submit cannot record a card twice.
 
-**Offline generation**
+## Scheduling and learning path
 
-Originally generated questions on-demand during sessions, which created latency spikes and meant low-quality variants sometimes reached users. Moved to an offline pipeline: generate → score → validate → seed. Only variants that pass a quality gate get persisted. This made session startup fast and kept the question pool consistently high quality.
+- **SM-2:** quality in `[0, 5]`; below 3 resets repetitions and shrinks the interval proportionally, `max(1, min(interval // 2, 7))`, so a 30-day card falls back to 7 days instead of 1. Otherwise the ease factor updates by the standard delta with a floor of 1.3 and intervals go 1 → 6 → `round(interval · EF)`.
+- **Path:** prerequisite-aware topological sort; ties are broken by `priority = max(0, 100 − mastery) + bucket bonus` (weakness +28, threat +22, opportunity +14, strength +4). Cycles fall back to priority order.
+- **Selection:** due cards first by due date, then unseen cards ordered by path rank. Generated variants are alternate wordings of a canonical card and are served in its place for due reviews, never counted as separate cards.
+- **Graph build:** two LLM passes (candidate edges, then keep/drop with confidence), rule filters for self-loops, missing topics, duplicates and low confidence, and cycle breaking that drops the weakest edge.
 
-## Key Design Choices
+## Tutor streaming
 
-**Hybrid retrieval over pure vector search** — BM25 captures exact-match signals that dense retrieval misses, especially for acronyms and technical terms common in CS topics. RRF fusion with `k=60` is a stable default that doesn't require tuning per-query.
+`POST /api/tutor/chat/stream` forwards tokens as the model produces them. A worker thread feeds an `asyncio.Queue` through `call_soon_threadsafe`, one deadline covers the whole generation, and the worker is told to stop if the client disconnects. Failures and timeouts arrive as an SSE `error` event, and an empty answer is never saved. The final `done` event carries citations and the chunks used.
 
-**Offline generation pipeline** — question content is created and validated ahead of time, so starting a session is a database read. The LLM is still called live for grading, the tutor, and background generation of extra question variants for due cards; those calls run off the event loop.
+## Auth and security
 
-**SM-2 with proportional interval reset on lapse** — standard SM-2 resets interval to 1 on failure regardless of prior history. Implemented a proportional reset (`max(1, min(interval // 2, 7))`) so a card at interval 30 resets to 7, not 1. This avoids over-drilling cards that are mostly stable.
+- Clerk session tokens are verified against a cached JWKS (refreshed on an unknown `kid`) and exchanged for the API's own access/refresh JWT pair; refresh tokens rotate and are tracked by `jti`.
+- An existing password account is never adopted by email through the Clerk path, and responses carry no exception text.
+- Per-route rate limits on auth, quiz, search and chat; security headers and an explicit CORS allow-list.
+- The embedding cache loads with `allow_pickle=False`.
 
-**Cross-encoder reranking as optional second stage** — adds latency; it is switched by `RAGConfig.use_reranker` (on by default), not by an environment variable.
+## Quality gates
 
-**OpenAI-compatible client layer** — the provider sits behind one client class. Pointing it at another OpenAI-compatible endpoint means changing `LLM_BASE_URL`, `LLM_API_KEY` and `LLM_MODEL` (the Z.AI "thinking off" option is only sent to z.ai hosts).
-
-## Technical Highlights
-
-### Hybrid Retrieval Internals
-
-- Sparse: `rank_bm25` over tokenized chunk text
-- Dense: `sentence-transformers` embeddings (`all-MiniLM-L6-v2`)
-- Fusion: Reciprocal Rank Fusion (`1 / (k_rrf + rank)`, default `k_rrf=60`)
-- Candidate depth: `candidate_k=max(top_k*3, config.candidate_k)` (default `top_k=5`, `candidate_k=20`)
-- Intent-aware scoring: definition chunks boosted 1.5× for definition queries; negating chunks penalized 0.25×; procedural/comparative intents apply smaller type-aware boosts
-- Noise filtering: reference/exercise/bibliography chunks removed before final ranking
-- Optional second-stage reranking: cross-encoder (`cross-encoder/ms-marco-MiniLM-L-6-v2`) with blended score
-
-### Spaced Repetition (SM-2)
-
-- Input: LLM grader outputs `quality` in `[0, 5]`
-- Failure (`quality < 3`): repetitions reset to 0; interval proportionally reset `max(1, min(interval // 2, 7))`; lapses increment
-- Success (`quality >= 3`): ease factor updated with classic SM-2 delta; floor at `min_ease_factor=1.3`; interval progression: 1 → 6 → `round(interval * EF)`
-- State update writes `due_at`, `last_reviewed_at`, `interval_days`, `repetitions`, `ease_factor`, `lapses`
-
-### Learning Path
-
-- Priority scoring: `deficit = max(0, 100 - mastery_score)` + SWOT bucket bonus (weakness +28, threat +22, opportunity +14, strength +4)
-- Ordering: prerequisite-aware topological sort, ties broken by priority, cycle fallback appends remaining nodes by priority
-- Cards are first chosen by due date and novelty, then ordered within the session by `topic_key → path_rank`
-
-### Offline Generation Pipeline
-
-- Two-pass topic graph build: candidate extraction → edge validation (keep/drop + confidence score)
-- Rule filtering removes self-loops, missing-topic edges, duplicates, and low-confidence edges
-- Cycle breaking drops the lowest-confidence edge in detected cycles
-- Question generation → LLM scoring → schema validation → seed script; only validated variants are persisted
-
-## Tech Stack
-
-- **Retrieval/LLM**: `rank-bm25`, `sentence-transformers`, OpenAI-compatible client (Z.AI/GLM)
-- **Backend**: Python 3.12, FastAPI, Uvicorn, SQLAlchemy async + AsyncPG, Alembic, Pydantic v2
-- **Storage**: PostgreSQL (users, cards, review state, attempts, mastery, SWOT, taxonomy, prerequisites)
-- **Frontend**: React 19 + TypeScript, Vite, React Router
-- **Auth**: Clerk session exchange + email/password, JWT access/refresh tokens
-- **Tooling**: `uv`, Pytest, Ruff, GitHub Actions (backend tests against a pgvector Postgres, frontend lint/test/build)
-
-## Project Structure
-
-```text
-src/       API, auth, DB models, RAG pipeline, quiz/session logic
-eval/      Question generation, scoring, validation
-scripts/   Chunking, seeding, graph build/sync
-frontend/  React SPA (dashboard, setup, path preview, review flow)
-docs/      Architecture and setup guides
-tests/     Backend test suite
-```
+- **CI:** backend job against a `pgvector/pgvector:pg16` service (migrations, ruff, pytest) and a frontend job (eslint, `node --test`, tsc + build).
+- **Tests:** retrieval, scoring and rerank blending, SM-2, learning path, grader validation and retry, streaming (tokens arrive before generation ends), tutor routes and auth routes on in-memory SQLite, concurrency (double submit), and the topic-key migration.
+- **Content evaluation:** the question evaluator rejects placeholder answers and missing relevance labels before loading retrieval models and has a compute-free `--validate-only` preflight; see [`eval/dataset/README.md`](eval/dataset/README.md).
 
 ## Operations
 
-- `GET /api/health` is liveness; `GET /api/readyz` is readiness (index loaded and the database answers) and is what the App Platform health check uses.
-- Every response has an `X-Request-ID` header, repeated in the access log. Set `LOG_LEVEL` to change verbosity.
+- `GET /api/health` (liveness) and `GET /api/readyz` (index loaded and the database answers).
+- `X-Request-ID` on every response, repeated in the access log; `LOG_LEVEL` controls verbosity.
 - Managed `DATABASE_URL` values (`postgres://…?sslmode=require`) are converted for asyncpg automatically.
-- Run a single API instance: quiz and chat session state is in process memory.
+- Docker image runs as a non-root user; `docker-compose.yml` brings up pgvector Postgres, backend and frontend; `.do/app.yaml` describes a DigitalOcean App Platform deployment.
 
-## Quick Start
+## Quick start
 
-1. Configure `.env` (Postgres, OpenAI-compatible API key, JWT secret)
-2. Run migrations: `uv run alembic upgrade head`
-3. Generate questions: `uv run python -m eval.generation.batch_generate --subject os`
-4. Seed cards: `uv run python -m scripts.seed_cards --input <validated_jsonl> --apply`
-5. Sync topic graph: `uv run python -m scripts.sync_topic_dependency_graph --subject os --replace-subject`
-6. Start backend: `uv run uvicorn src.api.main:app --reload`
-7. Start frontend: `cd frontend && pnpm dev`
+```bash
+cp .env.example .env                      # Postgres URL, LLM key, JWT secret
+uv sync --extra cpu
+uv run alembic upgrade head
+uv run python -m eval.generation.batch_generate --subject os
+uv run python -m scripts.seed_cards --input <validated_jsonl> --apply
+uv run python -m scripts.sync_topic_dependency_graph --subject os --replace-subject
+uv run uvicorn src.api.main:app --reload
+cd frontend && pnpm install && pnpm dev
+```
 
-See `docs/SETUP.md` for full setup instructions.
+`docs/SETUP.md` covers the full setup and `docs/ARCHITECTURE.md` the data model and request flows.
 
-## Daily Time Commitment
+## Layout
 
-This project was built in focused bursts rather than fixed daily hours — roughly
-3–4 heavy sessions per week averaging 4–6 hours each.
-
-## Limitations
-
-- Covers OS, DBMS, and Computer Networks only — no algorithms, systems design, or ML topics yet
-- LLM grading can be inconsistent on very short or off-topic answers
-- Learning path assumes acyclic prerequisite chains; circular concept dependencies fall back to priority-only ordering
-- Quiz and tutor-chat sessions are held in process memory, so they are lost on restart and the API must run as a single worker
-- Accounts are independent; there are no shared study paths
-- The reranker blend weight (`alpha = 0.5`) is a default, not tuned against a labelled set
+```text
+src/       API, auth, DB models, RAG pipeline, grading, scheduling, quiz sessions
+eval/      Question generation, scoring, validation
+scripts/   Chunking, seeding, graph build and sync
+frontend/  React SPA: dashboard, session setup, path preview, review, tutor
+alembic/   Schema migrations
+tests/     Backend tests
+```
