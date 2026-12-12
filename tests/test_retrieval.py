@@ -180,3 +180,9 @@ def test_subject_scopes_hybrid_search():
 
     assert {r.chunk.id for r in searcher.search("lock", 5)} == {"os_1", "db_1"}
     assert {r.chunk.id for r in searcher.search("lock", 5, subject="os")} == {"os_1"}
+
+
+def test_short_domain_terms_are_indexed():
+    from src.rag.utils import iter_tokens
+
+    assert list(iter_tokens("The OS uses an IP and DB if it can")) == ["os", "uses", "ip", "db", "can"]

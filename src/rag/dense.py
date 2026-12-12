@@ -25,7 +25,7 @@ def _load_cached_embeddings(chunks: List[ChunkRecord]) -> np.ndarray | None:
     if not EMBEDDING_CACHE_PATH.exists():
         return None
     try:
-        data = np.load(EMBEDDING_CACHE_PATH, allow_pickle=True)
+        data = np.load(EMBEDDING_CACHE_PATH, allow_pickle=False)
         cached_ids = data["chunk_ids"].tolist()
         current_ids = [c.id for c in chunks]
         if cached_ids == current_ids:
@@ -40,7 +40,7 @@ def _save_cached_embeddings(embeddings: np.ndarray, chunks: List[ChunkRecord]) -
     """Persist embeddings to disk for faster subsequent startups."""
     try:
         EMBEDDING_CACHE_PATH.parent.mkdir(parents=True, exist_ok=True)
-        chunk_ids = np.array([c.id for c in chunks], dtype=object)
+        chunk_ids = np.array([c.id for c in chunks], dtype=str)
         np.savez(EMBEDDING_CACHE_PATH, embeddings=embeddings, chunk_ids=chunk_ids)
     except Exception as e:
         logger.warning("Failed to save embedding cache: %s", e)
