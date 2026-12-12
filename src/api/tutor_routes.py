@@ -6,7 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-import queue
+import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -26,9 +26,14 @@ from src.api.tutor_models import (
     TutorChatRequest,
     TutorChatResponse,
 )
+from src.api.streaming import chunk_summaries, stream_tokens
 from src.auth.dependencies import get_current_active_user
 from src.db.models import ChatMessage, Conversation, User
 from src.db.session import get_db
+from src.generation import extract_citations
+from src.llm import LLMError
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/tutor", tags=["tutor"])
 
@@ -259,6 +264,11 @@ async def tutor_chat(
         return JSONResponse(
             status_code=504, content={"detail": "Tutor LLM request timed out"}
         )
+    except LLMError:
+        logger.exception("Tutor chat failed")
+        return JSONResponse(
+            status_code=502, content={"detail": "The tutor is unavailable."}
+        )
 
     # Create conversation if none exists
     if conv is None:
@@ -370,65 +380,29 @@ async def _stream_tutor_chat(
     # Save user question
     await _save_message(db, conv.id, "user", body.query)
 
-    # Stream generation using bounded thread pool
-    q: queue.Queue = queue.Queue()
-
-    def run_stream():
-        full = ""
-        for chunk in tutor_agent.generator.generate_stream(body.query, results):
-            full += chunk
-            q.put(("token", chunk))
-        q.put(("done", full))
-
-    loop = asyncio.get_running_loop()
-    executor = getattr(request.app.state, "llm_executor", None)
+    parts: list[str] = []
     try:
-        if executor is not None:
-            await asyncio.wait_for(
-                loop.run_in_executor(executor, run_stream),
-                timeout=45.0,
-            )
-        else:
-            import threading
-
-            thread = threading.Thread(target=run_stream)
-            thread.start()
-            thread.join(timeout=45)
-            if thread.is_alive():
-                raise asyncio.TimeoutError
-    except asyncio.TimeoutError:
+        async for token in stream_tokens(
+            lambda: tutor_agent.generator.generate_stream(body.query, results),
+            getattr(request.app.state, "llm_executor", None),
+        ):
+            parts.append(token)
+            yield _sse_event("token", json.dumps({"token": token}))
+    except TimeoutError:
         yield _sse_event("error", json.dumps({"detail": "LLM stream timed out"}))
         return
+    except LLMError:
+        logger.exception("Tutor stream failed")
+        yield _sse_event("error", json.dumps({"detail": "The tutor is unavailable."}))
+        return
 
-    full_text = ""
-    while True:
-        kind, payload = await loop.run_in_executor(None, q.get)
-        if kind == "done":
-            full_text = payload
-            break
-        yield _sse_event("token", json.dumps({"token": payload}))
-
-    # Build citations and chunks
-    from src.generation import extract_citations
+    full_text = "".join(parts)
+    if not full_text.strip():
+        yield _sse_event("error", json.dumps({"detail": "The tutor returned no answer."}))
+        return
 
     citations = extract_citations(full_text, results)
-    sources_used = [r.chunk.id for r in results]
-    chunks_used = []
-    for cid in sources_used:
-        chunk = chunks_by_id.get(cid)
-        if chunk:
-            chunks_used.append(
-                {
-                    "id": chunk.id,
-                    "header_path": chunk.header_path,
-                    "snippet": (chunk.text[:300] + "...")
-                    if len(chunk.text) > 300
-                    else chunk.text,
-                }
-            )
-        else:
-            chunks_used.append({"id": cid, "header_path": "", "snippet": ""})
-
+    chunks_used = chunk_summaries([r.chunk.id for r in results], chunks_by_id)
     citations_out = [
         {"index": c.index, "chunk_id": c.chunk_id, "snippet": c.snippet}
         for c in citations

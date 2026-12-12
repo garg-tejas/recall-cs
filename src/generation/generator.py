@@ -35,16 +35,15 @@ class AnswerGenerator:
         results: List[RetrievalResult],
         config: Optional[GenerationConfig] = None,
     ) -> GeneratedAnswer:
-        """Build context from results, call LLM, return answer. Citations left for extractor."""
+        """Build context from results, call LLM, return answer. Raises LLMError on failure."""
         config = config or GenerationConfig()
         context = build_context(results, max_tokens=config.context_max_tokens)
         prompt = ANSWER_PROMPT.format(context=context, query=query)
-        answer_text = self.client.generate_single(
+        answer_str = self.client.complete(
             prompt,
             max_tokens=config.max_tokens,
             temperature=config.temperature,
         )
-        answer_str = answer_text or ""
         citations = extract_citations(answer_str, results)
         return GeneratedAnswer(
             answer=answer_str,

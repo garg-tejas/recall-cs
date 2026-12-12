@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import json
+
 import pytest
 from httpx import ASGITransport, AsyncClient
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.api.main import app
 from src.auth.dependencies import get_current_active_user
 from src.db.models import ChatMessage, Conversation, User
 from src.db.session import get_db
+from src.llm import LLMError
 
 pytestmark = pytest.mark.anyio
 
@@ -100,3 +104,63 @@ async def test_other_users_conversation_is_hidden(env) -> None:
 
     assert (await client.get(f"/api/tutor/conversations/{conv_id}")).status_code == 404
     assert (await client.delete(f"/api/tutor/conversations/{conv_id}")).status_code == 404
+
+
+class _FakeGenerator:
+    def __init__(self, tokens, fail=False):
+        self.tokens, self.fail = tokens, fail
+
+    def generate_stream(self, query, results):
+        yield from self.tokens
+        if self.fail:
+            raise LLMError("provider down")
+
+
+class _FakeAgent:
+    def __init__(self, generator):
+        self.generator = generator
+
+    def retrieve(self, query, history, subject=None):
+        return [], None
+
+
+def _events(body: str) -> list[tuple[str, dict]]:
+    out = []
+    for frame in body.strip().split("\n\n"):
+        event, data = frame.split("\n", 1)
+        out.append((event.removeprefix("event: "), json.loads(data.removeprefix("data: "))))
+    return out
+
+
+@pytest.fixture
+def tutor(env):
+    yield env
+    app.state.tutor_agent = None
+
+
+async def _messages(sessions) -> list[ChatMessage]:
+    async with sessions() as db:
+        return list((await db.execute(select(ChatMessage))).scalars())
+
+
+async def test_stream_emits_tokens_then_done_and_saves_answer(tutor) -> None:
+    client, sessions, _ = tutor
+    app.state.tutor_agent = _FakeAgent(_FakeGenerator(["Dead", "lock"]))
+
+    resp = await client.post("/api/tutor/chat/stream", json={"query": "deadlock?"})
+
+    events = _events(resp.text)
+    assert [e for e, _ in events] == ["token", "token", "done"]
+    assert [d["token"] for _, d in events[:2]] == ["Dead", "lock"]
+    saved = await _messages(sessions)
+    assert [(m.role, m.content) for m in saved] == [("user", "deadlock?"), ("assistant", "Deadlock")]
+
+
+async def test_stream_failure_reports_error_and_saves_no_answer(tutor) -> None:
+    client, sessions, _ = tutor
+    app.state.tutor_agent = _FakeAgent(_FakeGenerator([], fail=True))
+
+    resp = await client.post("/api/tutor/chat/stream", json={"query": "deadlock?"})
+
+    assert [e for e, _ in _events(resp.text)] == ["error"]
+    assert [m.role for m in await _messages(sessions)] == ["user"]

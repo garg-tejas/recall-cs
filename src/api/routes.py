@@ -5,8 +5,7 @@ API routes: chat, search, health, stats, conversation.
 from __future__ import annotations
 
 import asyncio
-import json
-import queue
+import logging
 import time
 from typing import Annotated, Any
 
@@ -14,9 +13,11 @@ from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse, StreamingResponse
 
 from src.api.rate_limit import limiter
+from src.api.streaming import chunk_summaries, sse_event, stream_tokens
 from src.auth.dependencies import get_current_active_user
 from src.db.models import User
 from src.generation import extract_citations
+from src.llm import LLMError
 from src.orchestrator import ConversationMemory
 
 from .models import (
@@ -31,11 +32,9 @@ from .models import (
     StatsResponse,
 )
 
+logger = logging.getLogger(__name__)
+
 router = APIRouter(prefix="/api", tags=["api"])
-
-
-def _sse_event(event: str, data: str) -> str:
-    return f"event: {event}\ndata: {data}\n\n"
 
 
 def _get_state(request: Request) -> tuple[Any, Any, dict, int]:
@@ -133,70 +132,39 @@ async def _stream_chat(
     history = memory.get_history()
     results, fallback = await asyncio.to_thread(agent.retrieve, body.query, history)
     if fallback is not None:
-        yield _sse_event("token", fallback.answer)
-        yield _sse_event("done", json.dumps({"citations": [], "chunks_used": []}))
+        yield sse_event("token", {"token": fallback.answer})
+        yield sse_event("done", {"citations": [], "chunks_used": []})
         memory.add_turn(body.query, fallback.answer, fallback.sources_used)
         return
-    q: queue.Queue = queue.Queue()
 
-    def run_stream():
-        full = ""
-        for chunk in agent.generator.generate_stream(body.query, results):
-            full += chunk
-            q.put(("token", chunk))
-        q.put(("done", full))
-
-    executor = getattr(request.app.state, "llm_executor", None)
-    loop = asyncio.get_running_loop()
+    parts: list[str] = []
     try:
-        if executor is not None:
-            await asyncio.wait_for(
-                loop.run_in_executor(executor, run_stream),
-                timeout=45.0,
-            )
-        else:
-            import threading
-
-            thread = threading.Thread(target=run_stream)
-            thread.start()
-            thread.join(timeout=45)
-            if thread.is_alive():
-                raise asyncio.TimeoutError
-    except asyncio.TimeoutError:
-        yield _sse_event("error", json.dumps({"detail": "LLM stream timed out"}))
+        async for token in stream_tokens(
+            lambda: agent.generator.generate_stream(body.query, results),
+            getattr(request.app.state, "llm_executor", None),
+        ):
+            parts.append(token)
+            yield sse_event("token", {"token": token})
+    except TimeoutError:
+        yield sse_event("error", {"detail": "LLM stream timed out"})
+        return
+    except LLMError:
+        logger.exception("Chat stream failed")
+        yield sse_event("error", {"detail": "The service is unavailable."})
         return
 
-    full_text = ""
-    while True:
-        kind, payload = await loop.run_in_executor(None, q.get)
-        if kind == "done":
-            full_text = payload
-            break
-        yield _sse_event("token", json.dumps({"token": payload}))
+    full_text = "".join(parts)
+    if not full_text.strip():
+        yield sse_event("error", {"detail": "No answer was generated."})
+        return
     citations = extract_citations(full_text, results)
     sources_used = [r.chunk.id for r in results]
-    chunks_used = []
-    for cid in sources_used:
-        chunk = chunks_by_id.get(cid)
-        if chunk:
-            chunks_used.append(
-                {
-                    "id": chunk.id,
-                    "header_path": chunk.header_path,
-                    "snippet": (chunk.text[:300] + "...")
-                    if len(chunk.text) > 300
-                    else chunk.text,
-                }
-            )
-        else:
-            chunks_used.append({"id": cid, "header_path": "", "snippet": ""})
+    chunks_used = chunk_summaries(sources_used, chunks_by_id)
     citations_out = [
         {"index": c.index, "chunk_id": c.chunk_id, "snippet": c.snippet}
         for c in citations
     ]
-    yield _sse_event(
-        "done", json.dumps({"citations": citations_out, "chunks_used": chunks_used})
-    )
+    yield sse_event("done", {"citations": citations_out, "chunks_used": chunks_used})
     memory.add_turn(body.query, full_text, sources_used)
 
 
@@ -233,6 +201,11 @@ async def chat(
     except asyncio.TimeoutError:
         return JSONResponse(
             status_code=504, content={"detail": "LLM request timed out"}
+        )
+    except LLMError:
+        logger.exception("Chat failed")
+        return JSONResponse(
+            status_code=502, content={"detail": "The service is unavailable."}
         )
     memory.add_turn(body.query, resp.answer, resp.sources_used)
     chunks_used = []
