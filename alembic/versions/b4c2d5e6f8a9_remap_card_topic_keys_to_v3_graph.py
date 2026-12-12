@@ -832,15 +832,19 @@ _OS_MAPPING: list[tuple[str, list[str]]] = [
 def _build_update_sql(
     table: str, col: str, mapping: list[tuple[str, list[str]]]
 ) -> list[str]:
-    """Build a list of UPDATE statements from a mapping."""
-    stmts: list[str] = []
+    """One UPDATE per mapping whose CASE picks the first matching entry.
+
+    A single statement reads every row's original value, so a key remapped by a
+    specific pattern cannot be matched again by a later, broader one.
+    """
+    whens: list[str] = []
+    all_patterns: list[str] = []
     for new_key, patterns in mapping:
         conditions = " OR ".join(f"{col} LIKE '{p}'" for p in patterns)
-        stmts.append(
-            f"UPDATE {table} SET {col} = '{new_key}' "
-            f"WHERE {col} != '{new_key}' AND ({conditions})"
-        )
-    return stmts
+        whens.append(f"WHEN {conditions} THEN '{new_key}'")
+        all_patterns.extend(patterns)
+    where = " OR ".join(f"{col} LIKE '{p}'" for p in all_patterns)
+    return [f"UPDATE {table} SET {col} = CASE {' '.join(whens)} END WHERE {where}"]
 
 
 def upgrade() -> None:
