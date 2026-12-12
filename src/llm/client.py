@@ -4,6 +4,7 @@ LLM client for OpenAI-compatible APIs (Z.AI/GLM and HF Router).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 import random
@@ -11,15 +12,14 @@ import time
 from pathlib import Path
 from typing import Iterator, List, Optional
 
+import openai
 from dotenv import load_dotenv
 from openai import OpenAI
 
-# Load .env file if it exists
-if load_dotenv is not None:
-    project_root = Path(__file__).resolve().parents[2]
-    env_file = project_root / ".env"
-    if env_file.exists():
-        load_dotenv(env_file)
+project_root = Path(__file__).resolve().parents[2]
+env_file = project_root / ".env"
+if env_file.exists():
+    load_dotenv(env_file)
 
 
 # Z.AI / GLM: set LLM_BASE_URL + LLM_API_KEY to use glm-4.7-flash etc.
@@ -34,6 +34,29 @@ HF_ROUTER_MODEL = os.getenv("HF_ROUTER_MODEL", "MiniMaxAI/MiniMax-M2.7:fireworks
 
 logger = logging.getLogger(__name__)
 
+DEFAULT_ATTEMPTS = 3
+BACKOFF_BASE_SECONDS = 1.0
+
+
+class LLMError(RuntimeError):
+    """The provider failed or returned nothing usable."""
+
+
+def _is_retryable(exc: Exception) -> bool:
+    if isinstance(
+        exc,
+        (
+            openai.RateLimitError,
+            openai.APITimeoutError,
+            openai.APIConnectionError,
+            openai.InternalServerError,
+        ),
+    ):
+        return True
+    # Z.AI reports concurrency limits with its own code (1302) rather than a 429.
+    text = str(exc).lower()
+    return "concurrency" in text or "1302" in text
+
 
 class LLMClient:
     """OpenAI-compatible chat client (Z.AI/GLM, HF Router, etc.)."""
@@ -44,11 +67,6 @@ class LLMClient:
         api_token: Optional[str] = None,
         base_url: Optional[str] = None,
     ):
-        if OpenAI is None:
-            raise ImportError(
-                "openai not installed. Install with: uv pip install openai"
-            )
-
         self.model_name = model_name or LLM_MODEL
         self.base_url = base_url or (LLM_BASE_URL or "")
         api_key = api_token or (LLM_API_KEY or "")
@@ -58,12 +76,95 @@ class LLMClient:
                 "API base_url and key required. Set LLM_BASE_URL + LLM_API_KEY (for Z.AI) "
                 "or pass them explicitly."
             )
+        # Retries live in complete(); the SDK's own retries would multiply them.
         self.client = OpenAI(
             base_url=self.base_url,
             api_key=api_key,
             timeout=60.0,
-            max_retries=2,
+            max_retries=0,
         )
+
+    def _request_kwargs(
+        self,
+        prompt: str,
+        *,
+        max_tokens: int,
+        temperature: float,
+        top_p: float,
+        stop: Optional[List[str]],
+    ) -> dict:
+        kwargs: dict = {
+            "model": self.model_name,
+            "messages": [{"role": "user", "content": prompt}],
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "top_p": top_p,
+            # Z.AI supports only one stop word; pass at most one.
+            "stop": stop[:1] if stop else None,
+        }
+        # Z.AI: disable thinking so the model returns directly in content.
+        if "z.ai" in self.base_url.lower():
+            kwargs["extra_body"] = {"thinking": {"type": "disabled"}}
+        return kwargs
+
+    def complete(
+        self,
+        prompt: str,
+        max_tokens: int = 2048,
+        temperature: float = 0.7,
+        top_p: float = 0.9,
+        stop: Optional[List[str]] = None,
+        response_format: Optional[dict] = None,
+        timeout: Optional[float] = None,
+        max_attempts: int = DEFAULT_ATTEMPTS,
+    ) -> str:
+        """Return the model's text; raise LLMError on failure or empty output.
+
+        Rate limits, timeouts, connection errors and 5xx are retried with
+        exponential backoff and jitter; anything else fails immediately.
+        """
+        kwargs = self._request_kwargs(
+            prompt,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            top_p=top_p,
+            stop=stop,
+        )
+        if response_format is not None:
+            kwargs["response_format"] = response_format
+        if timeout is not None:
+            kwargs["timeout"] = timeout
+
+        last_error: Exception | None = None
+        for attempt in range(1, max_attempts + 1):
+            try:
+                response = self.client.chat.completions.create(**kwargs)
+            except Exception as exc:
+                last_error = exc
+                if not _is_retryable(exc) or attempt == max_attempts:
+                    break
+                delay = BACKOFF_BASE_SECONDS * 2 ** (attempt - 1) + random.uniform(0, 1)
+                logger.warning(
+                    "LLM call failed (%s); retry %d/%d in %.1fs",
+                    type(exc).__name__,
+                    attempt,
+                    max_attempts - 1,
+                    delay,
+                )
+                time.sleep(delay)
+                continue
+
+            text = _extract_text(response)
+            if text:
+                return text
+            finish = getattr(response.choices[0], "finish_reason", "?") if response.choices else "?"
+            raise LLMError(f"Model returned empty content (finish_reason={finish})")
+
+        raise LLMError(f"LLM request failed: {type(last_error).__name__}") from last_error
+
+    async def acomplete(self, prompt: str, **kwargs) -> str:
+        """complete() without blocking the event loop."""
+        return await asyncio.to_thread(self.complete, prompt, **kwargs)
 
     def generate_single(
         self,
@@ -72,106 +173,29 @@ class LLMClient:
         temperature: float = 0.7,
         top_p: float = 0.9,
         stop: Optional[List[str]] = None,
-        max_retries: int = 3,
+        max_retries: int = DEFAULT_ATTEMPTS,
         response_format: Optional[dict] = None,
         timeout: Optional[float] = None,
     ) -> str:
-        """Generate text for a single prompt."""
-        results = self.generate(
-            [prompt], max_tokens, temperature, top_p, stop, max_retries, response_format, timeout
-        )
-        return results[0] if results else ""
+        """Like complete(), but returns "" on failure. For batch scripts that skip bad items."""
+        try:
+            return self.complete(
+                prompt,
+                max_tokens=max_tokens,
+                temperature=temperature,
+                top_p=top_p,
+                stop=stop,
+                response_format=response_format,
+                timeout=timeout,
+                max_attempts=max_retries,
+            )
+        except LLMError as exc:
+            logger.warning("LLM call skipped: %s", exc)
+            return ""
 
-    def generate(
-        self,
-        prompts: List[str],
-        max_tokens: int = 2048,
-        temperature: float = 0.7,
-        top_p: float = 0.9,
-        stop: Optional[List[str]] = None,
-        max_retries: int = 3,
-        response_format: Optional[dict] = None,
-        timeout: Optional[float] = None,
-    ) -> List[str]:
-        """Generate text for a batch of prompts with rate limiting."""
-        results = []
-        for i, prompt in enumerate(prompts):
-            retry_count = 0
-            while retry_count < max_retries:
-                try:
-                    # Z.AI supports only one stop word; pass at most one
-                    stop_param = stop[:1] if stop else None
-                    create_kw: dict = {
-                        "model": self.model_name,
-                        "messages": [{"role": "user", "content": prompt}],
-                        "max_tokens": max_tokens,
-                        "temperature": temperature,
-                        "top_p": top_p,
-                        "stop": stop_param,
-                    }
-                    if response_format is not None:
-                        create_kw["response_format"] = response_format
-                    # Z.AI: disable thinking so the model returns directly in content
-                    if "z.ai" in self.base_url.lower():
-                        create_kw["extra_body"] = {"thinking": {"type": "disabled"}}
-                    if timeout is not None:
-                        create_kw["timeout"] = timeout
-
-                    response = self.client.chat.completions.create(**create_kw)
-
-                    if response.choices and len(response.choices) > 0:
-                        msg = response.choices[0].message
-                        generated_text = msg.content or ""
-                        # Z.AI may put output in reasoning_content when thinking is enabled
-                        if not generated_text.strip() and getattr(
-                            msg, "reasoning_content", None
-                        ):
-                            generated_text = (msg.reasoning_content or "").strip()
-                        if not generated_text.strip():
-                            logger.warning(
-                                "Empty content in response for prompt %s (finish_reason=%s)",
-                                i + 1,
-                                getattr(response.choices[0], "finish_reason", "?"),
-                            )
-                        results.append(generated_text.strip())
-                    else:
-                        logger.warning("Empty response from API for prompt %s", i + 1)
-                        results.append("")
-
-                    break
-
-                except Exception as e:
-                    error_str = str(e)
-                    # Check for rate limit errors
-                    if (
-                        "429" in error_str
-                        or "concurrency" in error_str.lower()
-                        or "1302" in error_str
-                    ):
-                        retry_count += 1
-                        if retry_count >= max_retries:
-                            logger.warning(
-                                "Rate limit exceeded after %s retries. Skipping prompt.",
-                                max_retries,
-                            )
-                            results.append("")
-                            time.sleep(10 + random.uniform(0, 5))
-                            break
-                        backoff = (2**retry_count) * 3 + random.uniform(0, 3)
-                        logger.warning(
-                            "Rate limit hit (429/concurrency). Retrying in %s s (attempt %s/%s)",
-                            round(backoff, 1),
-                            retry_count,
-                            max_retries,
-                        )
-                        time.sleep(backoff)
-                    else:
-                        logger.error("Error calling API: %s", e)
-                        results.append("")
-                        time.sleep(2)
-                        break
-
-        return results
+    def generate(self, prompts: List[str], *args, **kwargs) -> List[str]:
+        """generate_single for each prompt, in order."""
+        return [self.generate_single(prompt, *args, **kwargs) for prompt in prompts]
 
     def stream(
         self,
@@ -181,29 +205,32 @@ class LLMClient:
         top_p: float = 0.9,
         stop: Optional[List[str]] = None,
     ) -> Iterator[str]:
-        """Stream text generation for a single prompt."""
-        stop_param = stop[:1] if stop else None
-        stream_kw: dict = {
-            "model": self.model_name,
-            "messages": [{"role": "user", "content": prompt}],
-            "max_tokens": max_tokens,
-            "temperature": temperature,
-            "top_p": top_p,
-            "stop": stop_param,
-            "stream": True,
-        }
-        if "z.ai" in self.base_url.lower():
-            stream_kw["extra_body"] = {"thinking": {"type": "disabled"}}
+        """Yield text chunks; raise LLMError if the stream cannot start or breaks."""
+        kwargs = self._request_kwargs(
+            prompt,
+            max_tokens=max_tokens,
+            temperature=temperature,
+            top_p=top_p,
+            stop=stop,
+        )
         try:
-            response = self.client.chat.completions.create(**stream_kw)
-
+            response = self.client.chat.completions.create(stream=True, **kwargs)
             for chunk in response:
                 if chunk.choices and chunk.choices[0].delta.content is not None:
                     yield chunk.choices[0].delta.content
+        except Exception as exc:
+            raise LLMError(f"LLM stream failed: {type(exc).__name__}") from exc
 
-        except Exception as e:
-            logger.error("Error streaming from API: %s", e)
-            yield ""
+
+def _extract_text(response) -> str:
+    if not response.choices:
+        return ""
+    message = response.choices[0].message
+    text = (message.content or "").strip()
+    # Z.AI may put output in reasoning_content when thinking is enabled.
+    if not text:
+        text = (getattr(message, "reasoning_content", None) or "").strip()
+    return text
 
 
 def create_client(

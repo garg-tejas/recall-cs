@@ -12,6 +12,7 @@ from src.api.rate_limit import limiter
 from src.auth.dependencies import get_current_active_user
 from src.db.models import Card, ReviewAttempt, ReviewState, Topic, User, UserTopicSWOT
 from src.db.session import get_db
+from src.skills.grader import GradingError
 from src.skills.path_planner import PathNode
 from src.skills.quiz_service import QuizService
 from src.skills.schemas import (
@@ -277,6 +278,11 @@ async def answer_quiz_session(
             user_answer=payload.user_answer,
             response_time_ms=payload.response_time_ms,
             action=payload.action,
+        )
+    except GradingError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=f"{exc} Your answer was not recorded; please try again.",
         )
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))

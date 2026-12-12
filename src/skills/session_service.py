@@ -309,7 +309,8 @@ class QuizSessionService:
             )
         else:
             subject = canonical.topic.name if canonical.topic else None  # type: ignore[union-attr]
-            grade = grade_answer(
+            # Raises GradingError before anything is recorded or the cursor moves.
+            grade = await grade_answer(
                 question=presented.question,
                 reference_answer=presented.answer,
                 user_answer=user_answer,
@@ -319,17 +320,12 @@ class QuizSessionService:
                 atomic_facts=getattr(presented, "atomic_facts", None),
             )
 
-        # When grading fails (score_0_5 == -1), skip SM-2 update entirely:
-        # record a quality of 0 so the attempt is logged, but don't penalise
-        # the spaced-repetition state with a nonsensical value.
-        sm2_quality = grade.score_0_5 if grade.score_0_5 >= 0 else 0
-
         review_state = state.review_states_by_card.get(canonical.id)
         updated_state, attempt = self.quiz_service.record_attempt(
             user_id=state.user_id,
             card=canonical,
             review_state=review_state,
-            quality=sm2_quality,
+            quality=grade.score_0_5,
             served_card_id=presented.id,
             response_time_ms=response_time_ms,
         )
