@@ -13,6 +13,10 @@ from sentence_transformers import CrossEncoder
 
 from .index import ChunkRecord
 
+# Characters of each chunk the cross-encoder reads. About 500 tokens, the model's input limit;
+# most chunks are longer than 512 characters, so a smaller window hides the relevant text.
+RERANK_CHARS = 2000
+
 DEFAULT_RERANKER_MODEL = os.getenv("RERANKER_MODEL", "cross-encoder/ms-marco-MiniLM-L-6-v2")
 
 
@@ -61,7 +65,7 @@ class CrossEncoderReranker:
 
         texts = []
         for chunk, _orig_score in pairs:
-            doc_text = f"{chunk.header_path}. {chunk.text[:512].replace('\n', ' ')}"
+            doc_text = f"{chunk.header_path}. {chunk.text[:RERANK_CHARS].replace('\n', ' ')}"
             texts.append((query, doc_text))
 
         ce_scores = self._model.predict(texts, batch_size=16)
