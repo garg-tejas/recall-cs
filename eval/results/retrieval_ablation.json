@@ -1,0 +1,75 @@
+{
+  "labels": "silver: the chunk each LLM-written question was generated from; not human-reviewed",
+  "questions": 500,
+  "seed": 0,
+  "chunks": 5359,
+  "hyde": "off (needs an LLM key)",
+  "results": {
+    "BM25": {
+      "recall@1": 0.504,
+      "recall@5": 0.78,
+      "recall@10": 0.856,
+      "mrr@10": 0.627
+    },
+    "dense (MiniLM, exact)": {
+      "recall@1": 0.532,
+      "recall@5": 0.774,
+      "recall@10": 0.838,
+      "mrr@10": 0.632
+    },
+    "BM25 + dense, reciprocal rank fusion": {
+      "recall@1": 0.574,
+      "recall@5": 0.814,
+      "recall@10": 0.878,
+      "mrr@10": 0.681
+    },
+    "fusion, rules, rewriting, no reranker": {
+      "recall@1": 0.536,
+      "recall@5": 0.794,
+      "recall@10": 0.854,
+      "mrr@10": 0.651
+    },
+    "same, reranker reading 512 characters": {
+      "recall@1": 0.542,
+      "recall@5": 0.786,
+      "recall@10": 0.864,
+      "mrr@10": 0.651
+    },
+    "shipped: fusion, rules, rewriting, reranker reading 2000 characters": {
+      "recall@1": 0.618,
+      "recall@5": 0.832,
+      "recall@10": 0.878,
+      "mrr@10": 0.71
+    }
+  },
+  "paired_differences": {
+    "shipped: fusion, rules, rewriting, reranker reading 2000 characters MINUS same, reranker reading 512 characters": {
+      "mrr@10_difference": 0.059,
+      "ci95": [
+        0.037,
+        0.082
+      ]
+    },
+    "shipped: fusion, rules, rewriting, reranker reading 2000 characters MINUS BM25 + dense, reciprocal rank fusion": {
+      "mrr@10_difference": 0.029,
+      "ci95": [
+        0.004,
+        0.054
+      ]
+    }
+  },
+  "index_created_before_vectors": {
+    "exact": {
+      "recall@20_vs_exact": 1.0,
+      "source_chunk_in_top_20": 0.896
+    },
+    "ivfflat (lists=100)": {
+      "recall@20_vs_exact": 0.155,
+      "source_chunk_in_top_20": 0.218
+    },
+    "hnsw (defaults)": {
+      "recall@20_vs_exact": 0.991,
+      "source_chunk_in_top_20": 0.894
+    }
+  }
+}
