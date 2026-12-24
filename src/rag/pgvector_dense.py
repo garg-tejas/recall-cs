@@ -186,6 +186,8 @@ class PgVectorDenseIndex:
 
         with psycopg.connect(self.database_url) as conn:
             with conn.cursor() as cur:
+                # HNSW returns at most ef_search rows, 40 by default; candidate lists can be longer.
+                cur.execute("SELECT set_config('hnsw.ef_search', %s, true)", (str(max(40, top_k)),))
                 cur.execute(
                     """
                     SELECT

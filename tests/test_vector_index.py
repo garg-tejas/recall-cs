@@ -8,7 +8,13 @@ import numpy as np
 import psycopg
 import pytest
 
-from src.rag.pgvector_dense import _database_url_for_psycopg, _vector_literal
+from src.rag import pgvector_dense
+from src.rag.pgvector_dense import (
+    EMBEDDING_MODEL,
+    PgVectorDenseIndex,
+    _database_url_for_psycopg,
+    _vector_literal,
+)
 
 pytestmark = pytest.mark.needs_db
 
@@ -24,6 +30,18 @@ def _vectors(rng: np.random.Generator, centres: np.ndarray, count: int) -> np.nd
     return points / np.linalg.norm(points, axis=1, keepdims=True)
 
 
+def _insert(conn, vectors: np.ndarray, model: str) -> None:
+    with conn.cursor() as cur:
+        cur.executemany(
+            """
+            INSERT INTO document_chunks (id, book_id, header_path, chunk_type, key_terms, text,
+                potential_questions, subject, embedding_model, embedding_vector)
+            VALUES (%s, 'b', 'h', 'section', '[]', 't', '[]', 'os', %s, %s::vector)
+            """,
+            [(f"v{i}", model, _vector_literal(v)) for i, v in enumerate(vectors)],
+        )
+
+
 def test_index_recall_against_exact_scan() -> None:
     rng = np.random.default_rng(0)
     centres = rng.normal(0, 0.05, (40, 384))
@@ -32,15 +50,7 @@ def test_index_recall_against_exact_scan() -> None:
     with psycopg.connect(_database_url_for_psycopg(os.environ["DATABASE_URL"])) as conn:
         # Everything below is rolled back, including the delete.
         conn.execute("DELETE FROM document_chunks")
-        with conn.cursor() as cur:
-            cur.executemany(
-                """
-                INSERT INTO document_chunks (id, book_id, header_path, chunk_type, key_terms, text,
-                    potential_questions, subject, embedding_model, embedding_vector)
-                VALUES (%s, 'b', 'h', 'section', '[]', 't', '[]', 'os', %s, %s::vector)
-                """,
-                [(f"v{i}", MODEL, _vector_literal(v)) for i, v in enumerate(stored)],
-            )
+        _insert(conn, stored, MODEL)
         conn.execute("SET LOCAL enable_seqscan = off")
         conn.execute("SET LOCAL enable_bitmapscan = off")
         conn.execute("SET LOCAL enable_sort = off")
@@ -55,3 +65,31 @@ def test_index_recall_against_exact_scan() -> None:
 
     assert "ix_document_chunks_embedding_vector" in plan
     assert np.mean(recalls) >= 0.9
+
+
+def test_search_returns_as_many_candidates_as_requested(monkeypatch) -> None:
+    rng = np.random.default_rng(1)
+    vectors = _vectors(rng, rng.normal(0, 0.05, (5, 384)), 200)
+
+    class Model:
+        def encode(self, _texts, **_kwargs):
+            return vectors[:1]
+
+    url = _database_url_for_psycopg(os.environ["DATABASE_URL"])
+    with psycopg.connect(url) as conn:
+        conn.execute("DELETE FROM document_chunks")
+        _insert(conn, vectors, EMBEDDING_MODEL)
+        for option in ("enable_seqscan", "enable_bitmapscan", "enable_sort"):
+            conn.execute(f"SET LOCAL {option} = off")
+
+        class Shared:
+            """Search inside this transaction, so nothing is committed."""
+
+            __enter__ = lambda self: conn  # noqa: E731
+            __exit__ = lambda *_args: None  # noqa: E731
+
+        monkeypatch.setattr(pgvector_dense.psycopg, "connect", lambda _url: Shared())
+        found = PgVectorDenseIndex(model=Model(), database_url=url).search("q", top_k=60)
+        conn.rollback()
+
+    assert len(found) == 60
