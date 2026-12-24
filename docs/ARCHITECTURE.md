@@ -56,7 +56,7 @@ flowchart TB
 
 ## Quiz Session Flow
 
-When a user starts a review session, the frontend sends topics (and optionally an ordered list of topic keys from the learning path). The backend loads cards, fetches review states, builds a path order, sorts cards by that order, and serves them one at a time. Each answer is graded by the LLM and the scheduler updates the review state.
+When a user starts a review session, the frontend sends topics (and optionally an ordered list of topic keys from the learning path). The backend loads cards, fetches review states, builds a path order, and serves due cards first (oldest due date first), then new cards in path order. Each answer is graded by the LLM and the scheduler updates the review state. The database connection goes back to the pool before the LLM call, so slow grading does not block other requests.
 
 ```mermaid
 sequenceDiagram
@@ -77,8 +77,7 @@ sequenceDiagram
     PathPlanner->>DB: UserTopicMastery, UserTopicSWOT, Taxonomy, Prereqs
     PathPlanner-->>SessionService: ordered path nodes
     SessionService->>QuizService: get_next_cards
-    QuizService-->>SessionService: due cards
-    SessionService->>SessionService: Sort by path_rank
+    QuizService-->>SessionService: due cards, then new cards by path rank
     SessionService-->>QuizAPI: QuizSessionState
     QuizAPI-->>ReviewPage: session_id, current_card, path
 
@@ -109,7 +108,7 @@ sequenceDiagram
 
 ## RAG Pipeline
 
-The RAG system uses hybrid retrieval: BM25 for lexical search, dense embeddings for semantic search, and RRF (Reciprocal Rank Fusion) to merge results. Optional components include a cross-encoder reranker, query rewriting, and HYDE (hypothetical document embeddings). The orchestrator agent decides whether retrieval is needed and runs single-hop or multi-hop retrieval before generating the answer.
+The RAG system uses hybrid retrieval: BM25 for lexical search, dense embeddings for semantic search, and RRF (Reciprocal Rank Fusion) to merge results. A cross-encoder reranker, query rewriting and HyDE (hypothetical document embeddings) are on by default and can be switched off in `RAGConfig`. Dense search uses an HNSW index in Postgres; it replaced an IVFFlat index that was created before any vectors existed and so missed most neighbours. The orchestrator agent decides whether retrieval is needed and runs single-hop or multi-hop retrieval before generating the answer. A follow-up is first rewritten as a standalone question, and both retrieval and the answer prompt use the rewritten form.
 
 ```mermaid
 flowchart LR
@@ -304,6 +303,8 @@ For a new user, cards are loaded on demand. There is no pre-warming. The flow:
    - Calls `quiz_service.get_next_cards` (for a new user, all cards are "new" since they have no `ReviewState`)
    - Returns path nodes and the first card
 4. **Review** — User either clicks a node or "Start anyway". `startQuizSession` runs again with the same scope; cards are served in path order.
+
+The path contains only topics on the prerequisite graph. Cards that could not be placed on it have the topic `<subject>:unsorted` and are served after the path.
 
 **Why a new user may see no cards or be blocked:**
 

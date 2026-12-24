@@ -138,7 +138,15 @@ uv run python -m scripts.seed_cards --input eval/generation/output/generated_que
 This will:
 
 - Ensure `topics` rows exist for `os`, `cn`, and `dbms`
-- Insert one `Card` per validated question, linked to the appropriate topic
+- Insert one `Card` per validated question, linked to its subject and learning-path topic
+
+The repository already contains a validated file, which `--input` defaults to, so generation can be skipped. Topics come from `data/card_topics.json`; after generating new questions, rebuild it with `uv run python -m scripts.assign_card_topics`.
+
+A database seeded before topics were assigned needs one remap. It prints what would change unless `--apply` is given:
+
+```bash
+uv run python -m scripts.backfill_topic_keys --apply
+```
 
 ### 8.5 Build canonical learning-path dependency graph
 
