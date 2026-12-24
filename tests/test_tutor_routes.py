@@ -14,6 +14,7 @@ from src.auth.dependencies import get_current_active_user
 from src.db.models import ChatMessage, Conversation, User
 from src.db.session import get_db
 from src.llm import LLMError
+from src.orchestrator.agent import Retrieval
 
 pytestmark = pytest.mark.anyio
 
@@ -109,8 +110,10 @@ async def test_other_users_conversation_is_hidden(env) -> None:
 class _FakeGenerator:
     def __init__(self, tokens, fail=False):
         self.tokens, self.fail = tokens, fail
+        self.questions = []
 
     def generate_stream(self, query, results):
+        self.questions.append(query)
         yield from self.tokens
         if self.fail:
             raise LLMError("provider down")
@@ -121,7 +124,7 @@ class _FakeAgent:
         self.generator = generator
 
     def retrieve(self, query, history, subject=None):
-        return [], None
+        return Retrieval(f"standalone: {query}", [])
 
 
 def _events(body: str) -> list[tuple[str, dict]]:
@@ -165,3 +168,13 @@ async def test_stream_failure_reports_error_and_saves_no_answer(tutor) -> None:
 
     assert [e for e, _ in _events(resp.text)] == ["error"]
     assert [m.role for m in await _messages(sessions)] == ["user"]
+
+
+async def test_stream_generates_from_the_standalone_question(tutor) -> None:
+    client, _, _ = tutor
+    generator = _FakeGenerator(["ok"])
+    app.state.tutor_agent = _FakeAgent(generator)
+
+    await client.post("/api/tutor/chat/stream", json={"query": "how does it work?"})
+
+    assert generator.questions == ["standalone: how does it work?"]

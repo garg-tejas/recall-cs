@@ -53,6 +53,9 @@ async def get_current_user(
     if user is None or not user.is_active:
         raise credentials_exception
 
+    # End the read transaction so the connection goes back to the pool; the session
+    # stays usable, and handlers that wait on an LLM do not pin a connection.
+    await db.commit()
     return user
 
 

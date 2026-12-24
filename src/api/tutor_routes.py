@@ -203,6 +203,8 @@ async def _load_conversation_history(
     history = []
     for msg in conv.messages or []:
         history.append({"role": msg.role, "content": msg.content})
+    # The caller waits on retrieval and the LLM next; do not hold a connection meanwhile.
+    await db.commit()
     return conv, history
 
 

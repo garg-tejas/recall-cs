@@ -307,6 +307,8 @@ class QuizSessionService:
             )
         else:
             subject = canonical.topic.name if canonical.topic else None  # type: ignore[union-attr]
+            # Return the connection to the pool: grading can take many seconds.
+            await db.commit()
             # Raises GradingError before anything is recorded or the cursor moves.
             grade = await grade_answer(
                 question=presented.question,
