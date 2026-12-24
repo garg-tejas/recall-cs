@@ -143,7 +143,8 @@ async def _stream_chat(
         sessions[key] = memory
     _touch_session(request, key)
     history = memory.get_history()
-    results, fallback = await asyncio.to_thread(agent.retrieve, body.query, history)
+    retrieval = await asyncio.to_thread(agent.retrieve, body.query, history)
+    results, fallback = retrieval.results, retrieval.fallback
     if fallback is not None:
         yield sse_event("token", {"token": fallback.answer})
         yield sse_event("done", {"citations": [], "chunks_used": []})
@@ -153,7 +154,7 @@ async def _stream_chat(
     parts: list[str] = []
     try:
         async for token in stream_tokens(
-            lambda: agent.generator.generate_stream(body.query, results),
+            lambda: agent.generator.generate_stream(retrieval.question, results),
             getattr(request.app.state, "llm_executor", None),
         ):
             parts.append(token)

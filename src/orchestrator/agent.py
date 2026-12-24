@@ -5,7 +5,7 @@ RAG agent: query analysis, retrieval, and answer generation (single-hop and mult
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import List, Optional, Tuple
+from typing import List, Optional
 
 from src.generation import AnswerGenerator, Citation
 from src.generation.context_builder import build_context
@@ -26,6 +26,15 @@ class AgentResponse:
     sources_used: List[str]
 
 
+@dataclass
+class Retrieval:
+    """What to generate from: the standalone question and its passages, or a fallback reply."""
+
+    question: str
+    results: List[RetrievalResult]
+    fallback: Optional[AgentResponse] = None
+
+
 def _merge_results(
     result_lists: List[List[RetrievalResult]],
     max_results: int,
@@ -39,6 +48,17 @@ def _merge_results(
                 by_id[cid] = r
     merged = sorted(by_id.values(), key=lambda x: -x.score)
     return merged[:max_results]
+
+
+NOT_TECHNICAL = (
+    "I can only answer technical questions from the textbook. "
+    "Ask about OS, DBMS, or computer networks."
+)
+NO_PASSAGES = "No relevant passages were found. Try rephrasing your question."
+
+
+def _fallback(message: str) -> AgentResponse:
+    return AgentResponse(answer=message, citations=[], sources_used=[])
 
 
 class RAGAgent:
@@ -68,43 +88,27 @@ class RAGAgent:
         history: Optional[List[dict]] = None,
         *,
         subject: Optional[str] = None,
-    ) -> Tuple[Optional[List[RetrievalResult]], Optional[AgentResponse]]:
-        """Run analysis and retrieval only. Returns (results, None) or (None, fallback_response)."""
+    ) -> Retrieval:
+        """Resolve follow-ups against the history, then retrieve. No answer is generated."""
         if history is None and self.memory is not None:
             history = self.memory.get_history()
         analysis = self.query_analyzer.analyze(query, history)
+        question = analysis.reformulated_query or query
         if not analysis.requires_retrieval:
-            return (
-                None,
-                AgentResponse(
-                    answer="I can only answer technical questions from the textbook. Ask about OS, DBMS, or computer networks.",
-                    citations=[],
-                    sources_used=[],
-                ),
-            )
-        effective_query = analysis.reformulated_query or query
+            return Retrieval(question, [], _fallback(NOT_TECHNICAL))
         top_k = self.rag_config.top_k
-        search_kwargs: dict = {}
-        if subject:
-            search_kwargs["subject"] = subject
+        search_kwargs: dict = {"subject": subject} if subject else {}
         if analysis.complexity == "multi-part" and len(analysis.sub_queries) >= 2:
-            result_lists: List[List[RetrievalResult]] = []
             k_per = max(2, top_k // len(analysis.sub_queries))
-            for sq in analysis.sub_queries:
-                result_lists.append(self.retriever.search(sq, k_per, **search_kwargs))
+            result_lists = [
+                self.retriever.search(sq, k_per, **search_kwargs) for sq in analysis.sub_queries
+            ]
             results = _merge_results(result_lists, top_k)
         else:
-            results = self.retriever.search(effective_query, top_k, **search_kwargs)
+            results = self.retriever.search(question, top_k, **search_kwargs)
         if not results:
-            return (
-                None,
-                AgentResponse(
-                    answer="No relevant passages were found. Try rephrasing your question.",
-                    citations=[],
-                    sources_used=[],
-                ),
-            )
-        return (results, None)
+            return Retrieval(question, [], _fallback(NO_PASSAGES))
+        return Retrieval(question, results)
 
     def answer(
         self,
@@ -113,64 +117,34 @@ class RAGAgent:
         *,
         subject: Optional[str] = None,
     ) -> AgentResponse:
-        """Analyze query, retrieve (single or multi-hop), generate answer."""
-        if history is None and self.memory is not None:
-            history = self.memory.get_history()
-        analysis = self.query_analyzer.analyze(query, history)
-        if not analysis.requires_retrieval:
-            fallback = AgentResponse(
-                answer="I can only answer technical questions from the textbook. Ask about OS, DBMS, or computer networks.",
-                citations=[],
-                sources_used=[],
-            )
-            if self.memory is not None:
-                self.memory.add_turn(query, fallback.answer, fallback.sources_used)
-            return fallback
-        effective_query = analysis.reformulated_query or query
+        """Retrieve (single or multi-hop), then generate from the standalone question."""
+        retrieval = self.retrieve(query, history, subject=subject)
+        resp = retrieval.fallback or self._generate(retrieval, subject)
+        if self.memory is not None:
+            self.memory.add_turn(query, resp.answer, resp.sources_used)
+        return resp
+
+    def _generate(self, retrieval: Retrieval, subject: Optional[str]) -> AgentResponse:
+        question, results = retrieval.question, retrieval.results
         top_k = self.rag_config.top_k
-        search_kwargs: dict = {}
-        if subject:
-            search_kwargs["subject"] = subject
-        if analysis.complexity == "multi-part" and len(analysis.sub_queries) >= 2:
-            result_lists: List[List[RetrievalResult]] = []
-            k_per = max(2, top_k // len(analysis.sub_queries))
-            for sq in analysis.sub_queries:
-                result_lists.append(self.retriever.search(sq, k_per, **search_kwargs))
-            results = _merge_results(result_lists, top_k)
-        else:
-            results = self.retriever.search(effective_query, top_k, **search_kwargs)
-        if not results:
-            no_result = AgentResponse(
-                answer="No relevant passages were found. Try rephrasing your question.",
-                citations=[],
-                sources_used=[],
-            )
-            if self.memory is not None:
-                self.memory.add_turn(query, no_result.answer, no_result.sources_used)
-            return no_result
+        search_kwargs: dict = {"subject": subject} if subject else {}
         resp: Optional[AgentResponse] = None
         for iteration in range(self.max_iterations):
-            gen = self.generator.generate(query, results)
+            gen = self.generator.generate(question, results)
             resp = AgentResponse(
                 answer=gen.answer,
                 citations=gen.citations,
                 sources_used=[r.chunk.id for r in results],
             )
             if self.evaluator is None:
-                if self.memory is not None:
-                    self.memory.add_turn(query, resp.answer, resp.sources_used)
                 return resp
             context = build_context(results, max_tokens=2000)
-            eval_result = self.evaluator.evaluate(query, gen.answer, context)
+            eval_result = self.evaluator.evaluate(question, gen.answer, context)
             if eval_result.is_complete or iteration == self.max_iterations - 1:
-                if self.memory is not None:
-                    self.memory.add_turn(query, resp.answer, resp.sources_used)
                 return resp
             top_k = min(top_k + 5, self.rag_config.candidate_k)
-            results = self.retriever.search(effective_query, top_k, **search_kwargs)
+            results = self.retriever.search(question, top_k, **search_kwargs)
             if not results:
                 return resp
         assert resp is not None  # loop always executes at least once
-        if self.memory is not None:
-            self.memory.add_turn(query, resp.answer, resp.sources_used)
         return resp

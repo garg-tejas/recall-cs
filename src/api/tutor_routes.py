@@ -350,9 +350,10 @@ async def _stream_tutor_chat(
     subject = body.subject or (conv.subject if conv else None)
 
     # Retrieve results first (blocking)
-    results, fallback = await asyncio.to_thread(
+    retrieval = await asyncio.to_thread(
         tutor_agent.retrieve, body.query, history, subject=subject
     )
+    results, fallback = retrieval.results, retrieval.fallback
     if fallback is not None:
         yield _sse_event("token", json.dumps({"token": fallback.answer}))
         yield _sse_event(
@@ -385,7 +386,7 @@ async def _stream_tutor_chat(
     parts: list[str] = []
     try:
         async for token in stream_tokens(
-            lambda: tutor_agent.generator.generate_stream(body.query, results),
+            lambda: tutor_agent.generator.generate_stream(retrieval.question, results),
             getattr(request.app.state, "llm_executor", None),
         ):
             parts.append(token)

@@ -280,3 +280,27 @@ def test_follow_up_with_chat_style_history_does_not_crash(monkeypatch):
 
     assert "User: What is deadlock?" in seen["prompt"]
     assert result.reformulated_query.startswith("What is the cause")
+
+
+HISTORY = [
+    {"role": "user", "content": "What is paging?"},
+    {"role": "assistant", "content": "Paging maps virtual pages to frames."},
+]
+
+
+@pytest.mark.parametrize("rewrite", ["How does paging work?", ""])
+def test_follow_up_reaches_the_generator_with_its_context(
+    monkeypatch, mock_retriever, mock_generator, rewrite
+):
+    """The generator has no history, so the question it gets must stand alone, even if rewriting fails."""
+    from src.orchestrator import query_analyzer
+
+    client = MagicMock()
+    client.generate_single.return_value = rewrite
+    monkeypatch.setattr(query_analyzer, "create_client", lambda: client)
+
+    RAGAgent(mock_retriever, mock_generator).answer("How does it work?", HISTORY)
+
+    question = mock_generator.generate.call_args.args[0]
+    assert "paging" in question.lower()
+    assert mock_retriever.search.call_args.args[0] == question

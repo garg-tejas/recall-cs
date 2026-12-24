@@ -143,7 +143,7 @@ def _is_follow_up(query: str, history: Optional[List[dict]]) -> bool:
 
 
 def _reformulate_query(query: str, history: List[dict]) -> Optional[str]:
-    """Use LLM to reformulate a follow-up query into a standalone query."""
+    """Rewrite a follow-up as a standalone question; if the LLM fails, name the previous question."""
     # Build conversation context (last 3 turns max)
     recent = _history_turns(history)[-3:]
     if not recent:
@@ -169,7 +169,8 @@ Rewritten standalone question:"""
             return reformulated
     except Exception:
         logger.warning("Follow-up reformulation failed for query: %s", query)
-    return None
+    previous = recent[-1][0].strip(" ?")
+    return f'{query.strip(" ?")}, following up on "{previous}"?'
 
 
 class QueryAnalyzer:
