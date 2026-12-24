@@ -109,6 +109,13 @@ class DatasetValidationTests(unittest.TestCase):
                 main(["--questions-file", str(path)])
             self.assertEqual(raised.exception.code, 2)
 
+    def test_default_benchmark_is_ready_to_score_and_labelled_silver(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            main(["--validate-only"])
+        self.assertIn("Validated 200 retrieval questions", out.getvalue())
+        self.assertIn("not human relevance judgements", out.getvalue())
+
     def test_cli_filtered_empty_subset_is_nonzero(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "cn.jsonl"

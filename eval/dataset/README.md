@@ -1,6 +1,18 @@
 # Preparing benchmark ground truth
 
-`seed_from_test_queries.py` writes an unfinished draft to `eval/dataset/questions.jsonl`. It contains TODO answers and empty relevance labels and must not be scored. The builder and question evaluator default to `data/questions.jsonl`, which also serves the generated question bank. A useful quiz question is not automatically a labeled retrieval benchmark. Keep a separate reviewed benchmark file; do not overwrite the question bank or manufacture answers to pass validation.
+`seed_from_test_queries.py` writes an unfinished draft to `eval/dataset/questions.jsonl`. It contains TODO answers and empty relevance labels and must not be scored. The builder defaults to `data/questions.jsonl`, the generated question bank. A useful quiz question is not automatically a labeled retrieval benchmark. Keep a separate reviewed benchmark file; do not overwrite the question bank or manufacture answers to pass validation.
+
+## The silver benchmark
+
+Without `--questions-file`, the evaluator scores a fixed-seed sample of the 3,914 generated questions in `eval/generation/output/generated_questions.validated.jsonl`. The label is the single chunk an LLM wrote the question from. These labels are free, not reviewed:
+
+- One chunk is marked relevant per question, but the corpus covers the same topics in several books, so a correct passage from another book scores as a miss.
+- The question was written from its source text, which favours lexical matching.
+- 99% of the questions are comparative or procedural, so short definition queries are barely represented.
+
+Use the scores to compare configurations of this system on the same sample. Do not quote them as real-world accuracy. `eval/runners/run_retrieval_ablation.py` does that comparison and writes `eval/results/retrieval_ablation.json`.
+
+## Reviewed benchmarks
 
 Three structural validation profiles have different purposes:
 

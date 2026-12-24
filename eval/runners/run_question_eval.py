@@ -1,8 +1,9 @@
 """
-Evaluation runner for questions.jsonl dataset.
+Evaluation runner for labelled retrieval questions.
 
-Computes retrieval metrics (Precision@k, Recall@k, MRR) and prepares
-structure for future model inference evaluation.
+Computes Precision@k, Recall@k and MRR@k. Without --questions-file it samples the silver
+benchmark: generated questions labelled with the chunk each was written from. Those
+labels are not human relevance judgements; see eval/dataset/README.md.
 
 Usage:
     uv run python -m eval.runners.run_question_eval
@@ -13,11 +14,12 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import random
 from pathlib import Path
 from typing import Dict, List, TYPE_CHECKING
 
 from eval.dataset.validation import (
-    DatasetValidationError, QUESTIONS_PATH, load_questions, validate_questions,
+    DatasetValidationError, SILVER_PATH, load_questions, silver_questions, validate_questions,
 )
 if TYPE_CHECKING:
     from src.rag import HybridSearcher
@@ -83,8 +85,8 @@ def evaluate_question(
     ground_truth_chunk_ids = question.get("supporting_chunk_ids", [])
     
     # Run retrieval
-    results = searcher.search_raw(query, top_k=top_k * 2)  # Get more for better recall
-    retrieved_chunk_ids = [chunk.id for chunk, _score in results[:top_k * 2]]
+    results = searcher.search_raw(query, top_k=top_k)
+    retrieved_chunk_ids = [chunk.id for chunk, _score in results]
     
     # Compute metrics
     metrics = compute_retrieval_metrics(
@@ -97,7 +99,7 @@ def evaluate_question(
         "retrieved_count": len(retrieved_chunk_ids),
         "ground_truth_count": len(ground_truth_chunk_ids),
         "metrics": metrics,
-        "retrieved_chunk_ids": retrieved_chunk_ids[:top_k],
+        "retrieved_chunk_ids": retrieved_chunk_ids,
     }
 
 
@@ -119,8 +121,13 @@ def main(argv=None) -> None:
     parser.add_argument(
         "--questions-file",
         type=Path,
-        default=QUESTIONS_PATH,
-        help="Path to questions.jsonl file",
+        help="Reviewed benchmark to score (default: the silver benchmark)",
+    )
+    parser.add_argument(
+        "--sample",
+        type=int,
+        default=200,
+        help="Silver questions to score, drawn with a fixed seed; 0 for all (default: 200)",
     )
 
     parser.add_argument("--validate-only", action="store_true", help="Check structural evaluation readiness without loading retrieval models")
@@ -130,13 +137,18 @@ def main(argv=None) -> None:
 
     # Load questions
     try:
-        questions = load_questions(args.questions_file)
+        questions = load_questions(args.questions_file or SILVER_PATH)
+        if args.questions_file is None:
+            questions = silver_questions(questions)
+            print("Silver labels: each question's source chunk, not human relevance judgements.")
     except DatasetValidationError as exc:
         parser.error(str(exc))
 
     # Filter by subject if requested
     if args.subject:
         questions = [q for q in questions if q.get("subject") == args.subject]
+    if args.questions_file is None and args.sample and args.sample < len(questions):
+        questions = random.Random(0).sample(questions, args.sample)
 
     try:
         validate_questions(questions, profile="retrieval")
@@ -195,7 +207,7 @@ def main(argv=None) -> None:
         print(f"Questions evaluated: {len(questions_with_gt)}/{len(all_results)}")
         print(f"Avg Precision@{args.top_k}: {avg_precision:.3f}")
         print(f"Avg Recall@{args.top_k}: {avg_recall:.3f}")
-        print(f"Avg MRR: {avg_mrr:.3f}")
+        print(f"Avg MRR@{args.top_k}: {avg_mrr:.3f}")
     else:
         print("\nNo questions with ground truth chunks found.")
         print("Link chunks using: uv run python -m eval.dataset.build_questions link <question_id>")

@@ -10,6 +10,10 @@ from pathlib import Path
 import re
 
 QUESTIONS_PATH = Path(__file__).resolve().parents[2] / "data" / "questions.jsonl"
+SILVER_PATH = (
+    Path(__file__).resolve().parents[2]
+    / "eval/generation/output/generated_questions.validated.jsonl"
+)
 PROFILES = ("draft", "retrieval", "answer")
 PLACEHOLDER = re.compile(
     r"^(?:[\[<]\s*)?(?:(?:todo|tbd|fixme)\b|"
@@ -57,6 +61,23 @@ def load_questions(path: Path = QUESTIONS_PATH) -> list[dict]:
     if issues:
         raise DatasetValidationError(issues)
     return questions
+
+
+def silver_questions(rows: list[dict]) -> list[dict]:
+    """Label each generated question with the one chunk it was written from.
+
+    Nobody checked these labels. Other chunks may answer the question equally well, and
+    the wording leans towards its source, so scores only compare configurations.
+    """
+    return [
+        {
+            "id": f"silver_{index:04d}",
+            "query": row["query"],
+            "subject": row["source_subject"],
+            "supporting_chunk_ids": [row["source_chunk_id"]],
+        }
+        for index, row in enumerate(rows, 1)
+    ]
 
 
 def validate_questions(questions: list[dict], *, profile="retrieval", known_chunk_ids=None) -> None:
