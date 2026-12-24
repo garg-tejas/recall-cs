@@ -183,6 +183,7 @@ class QuizSessionService:
                 topic_key = (getattr(card.topic, "name", "") or "").strip().lower()
             return path_rank.get(topic_key, len(path_rank))
 
+        # Already ordered: due cards by due date, then new cards by path rank.
         selected = self.quiz_service.get_next_cards(
             user_id=user_id,
             cards=cards,
@@ -190,12 +191,6 @@ class QuizSessionService:
             topics=topics,
             limit=limit,
             new_card_rank=_card_path_rank,
-        )
-        selected.sort(
-            key=lambda card: (
-                _card_path_rank(card),
-                card.id,
-            )
         )
         now = dt.datetime.now(dt.timezone.utc)
         due_card_ids = {
