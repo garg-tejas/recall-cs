@@ -1,6 +1,6 @@
 # Preparing benchmark ground truth
 
-`seed_from_test_queries.py` writes an unfinished draft to `eval/dataset/questions.jsonl`. It contains TODO answers and empty relevance labels and must not be scored. The builder defaults to `data/questions.jsonl`, the generated question bank. A useful quiz question is not automatically a labeled retrieval benchmark. Keep a separate reviewed benchmark file; do not overwrite the question bank or manufacture answers to pass validation.
+`seed_from_test_queries.py` writes an unfinished draft to `eval/dataset/questions.jsonl`. It contains TODO answers and empty relevance labels and must not be scored. The builder defaults to `data/questions.jsonl`, which also serves the generated question bank; the question evaluator now defaults to the silver benchmark below. A useful quiz question is not automatically a labeled retrieval benchmark. Keep a separate reviewed benchmark file; do not overwrite the question bank or manufacture answers to pass validation.
 
 ## The silver benchmark
 

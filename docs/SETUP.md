@@ -138,7 +138,7 @@ uv run python -m scripts.seed_cards --input eval/generation/output/generated_que
 This will:
 
 - Ensure `topics` rows exist for `os`, `cn`, and `dbms`
-- Insert one `Card` per validated question, linked to its subject and learning-path topic
+- Insert one `Card` per validated question, linked to the appropriate topic, with its learning-path topic or `<subject>:unsorted`
 
 The repository already contains a validated file, which `--input` defaults to, so generation can be skipped. Topics come from `data/card_topics.json`; after generating new questions, rebuild it with `uv run python -m scripts.assign_card_topics`.
 

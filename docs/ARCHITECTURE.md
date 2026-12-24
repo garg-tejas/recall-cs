@@ -56,7 +56,7 @@ flowchart TB
 
 ## Quiz Session Flow
 
-When a user starts a review session, the frontend sends topics (and optionally an ordered list of topic keys from the learning path). The backend loads cards, fetches review states, builds a path order, and serves due cards first (oldest due date first), then new cards in path order. Each answer is graded by the LLM and the scheduler updates the review state. The database connection goes back to the pool before the LLM call, so slow grading does not block other requests.
+When a user starts a review session, the frontend sends topics (and optionally an ordered list of topic keys from the learning path). The backend loads cards, fetches review states, builds a path order, and serves due cards first (oldest due date first), then new cards sorted by path order, one at a time. Each answer is graded by the LLM and the scheduler updates the review state. The database connection goes back to the pool before the LLM call, so slow grading does not block other requests.
 
 ```mermaid
 sequenceDiagram
@@ -108,7 +108,7 @@ sequenceDiagram
 
 ## RAG Pipeline
 
-The RAG system uses hybrid retrieval: BM25 for lexical search, dense embeddings for semantic search, and RRF (Reciprocal Rank Fusion) to merge results. A cross-encoder reranker, query rewriting and HyDE (hypothetical document embeddings) are on by default and can be switched off in `RAGConfig`. Dense search uses an HNSW index in Postgres; it replaced an IVFFlat index that was created before any vectors existed and so missed most neighbours. The orchestrator agent decides whether retrieval is needed and runs single-hop or multi-hop retrieval before generating the answer. A follow-up is first rewritten as a standalone question, and both retrieval and the answer prompt use the rewritten form.
+The RAG system uses hybrid retrieval: BM25 for lexical search, dense embeddings for semantic search, and RRF (Reciprocal Rank Fusion) to merge results. Optional components include a cross-encoder reranker, query rewriting, and HYDE (hypothetical document embeddings); all three are on by default and have `RAGConfig` flags. Dense search uses an HNSW index in Postgres; it replaced an IVFFlat index that was created before any vectors existed and so missed most neighbours. The orchestrator agent decides whether retrieval is needed and runs single-hop or multi-hop retrieval before generating the answer. A follow-up is first rewritten as a standalone question, and both retrieval and the answer prompt use the rewritten form.
 
 ```mermaid
 flowchart LR

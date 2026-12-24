@@ -1,6 +1,6 @@
 # Recall.cs
 
-Interview prep for operating systems, databases and computer networks that decides what you should study next. You answer in your own words, an LLM grades the answer against a rubric, SM-2 schedules the card from the grade, and a prerequisite graph orders what is new. A streaming tutor explains anything you miss, with citations to the source passages.
+Spaced-repetition interview prep for operating systems, databases and computer networks, built on a hybrid-retrieval RAG pipeline. An LLM grades free-text answers against a rubric, SM-2 schedules each card from the grade, and a prerequisite graph with per-user mastery decides what to learn next. A streaming tutor answers questions with citations to the source textbook passages.
 
 **3,914** cards · **70** topics joined by **99** prerequisite edges · **5,359** indexed passages
 
@@ -29,11 +29,11 @@ The labels are silver: one source passage per LLM-written question, not human re
 | Layer | What it does |
 | --- | --- |
 | Retrieval | BM25 + dense (pgvector) candidates fused with Reciprocal Rank Fusion, intent-aware rescoring, noise filtering, cross-encoder rerank |
-| Grading | Rubric prompt per question type, score validation, one corrective retry, atomic-fact checklist |
+| Grading | Rubric prompt per question type, strict JSON validation, one corrective retry, atomic-fact checklist |
 | Scheduling | SM-2 with a proportional lapse reset; due cards first, then new cards in learning-path order |
-| Learning path | Topological order over an LLM-built, rule-checked prerequisite graph, re-weighted by mastery and SWOT bucket |
+| Learning path | Topological order over a validated prerequisite graph, re-weighted by mastery and SWOT bucket |
 | Tutor | SSE token streaming, persisted conversations, subject-scoped retrieval, inline citations |
-| Content pipeline | Generate → LLM score → structural quality gate → seed |
+| Content pipeline | Generate → LLM score → structural quality gate → seed; only validated cards reach users, and all 3,914 in the bank passed both checks |
 
 Stack: Python 3.12, FastAPI, async SQLAlchemy 2 + asyncpg, PostgreSQL + pgvector, Alembic, sentence-transformers, React 19 + TypeScript + Vite, Clerk, uv, pnpm, GitHub Actions.
 
@@ -45,13 +45,13 @@ Stack: Python 3.12, FastAPI, async SQLAlchemy 2 + asyncpg, PostgreSQL + pgvector
 - **Subject scoping:** chunks carry a subject, and tutor conversations restrict retrieval to it.
 - **Rerank:** `cross-encoder/ms-marco-MiniLM-L-6-v2`. Retrieval scores are taken relative to the best candidate and cross-encoder logits go through a sigmoid, so both sit on a 0–1 scale before the `alpha` blend. It reads up to 2,000 characters of each passage.
 - **Query handling:** follow-ups are rewritten into standalone questions from the conversation, and the answer is generated from the rewritten question; compound questions ("what is X and how does Y work") are split into sub-queries and their results merged, while "TCP and UDP" stays one query.
-- **HyDE** and query rewriting are on by default and can be switched off in `RAGConfig`.
+- **HyDE** and query rewriting are available behind `RAGConfig` flags, both on by default.
 
 ## Grading
 
 - The LLM client retries rate limits, timeouts, connection errors and 5xx with exponential backoff and jitter, and raises a typed `LLMError` instead of returning empty text.
 - The grader requires a JSON object with an integer `score_0_5` in 0–5, retries once with a corrective note, and otherwise raises `GradingError`. The verdict is derived from the score, so feedback and schedule cannot disagree. On failure the answer endpoint returns `503` and records nothing, so the review state only ever changes on a valid grade.
-- Rubrics differ by question type (definition, procedural, comparative, factual) and can include the card's atomic facts. The learner's answer sits inside tags with a random name per request, so it cannot close its own fence, and the prompt tells the model not to follow instructions inside it.
+- Rubrics differ by question type (definition, procedural, comparative, factual) and can include the card's atomic facts. The learner's answer is fenced in tags with a random name per request, so it cannot close its own fence, and the prompt tells the model not to follow instructions inside it.
 - Grading runs off the event loop and holds no database connection while it waits, and answers within a session are serialised so a double submit cannot record a card twice.
 
 ## Scheduling and learning path
@@ -95,6 +95,10 @@ uv sync --extra cpu
 uv run alembic upgrade head
 uv run python -m scripts.seed_cards --apply       # the validated questions in this repo
 uv run python -m scripts.sync_topic_dependency_graph
+# To build a new bank instead (scoring and validation steps are in docs/SETUP.md):
+#   uv run python -m eval.generation.batch_generate --subject os
+#   uv run python -m scripts.seed_cards --input <validated_jsonl> --apply
+#   uv run python -m scripts.sync_topic_dependency_graph --subject os --replace-subject
 uv run uvicorn src.api.main:app --reload
 cd frontend && pnpm install && pnpm dev
 ```
