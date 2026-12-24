@@ -124,6 +124,9 @@ class LearningPathPlanner:
         taxonomy_by_key = {(row.subject, row.topic_key): row for row in taxonomy_rows}
 
         all_keys = set(mastery_by_key.keys()) | set(swot_by_key.keys()) | set(taxonomy_by_key.keys())
+        if taxonomy_by_key:
+            # The path is the graph. Cards outside it ("os:unsorted") are quizzed after it.
+            all_keys = set(taxonomy_by_key)
         if not all_keys:
             return []
 

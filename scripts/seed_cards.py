@@ -15,7 +15,6 @@ import asyncio
 import json
 from collections import Counter
 from pathlib import Path
-import re
 from typing import Dict, List
 
 from sqlalchemy import select
@@ -23,20 +22,9 @@ from sqlalchemy import select
 # Load .env before any src imports that read environment variables
 import src.config  # noqa: F401,E402
 
+from scripts.topic_assignment import topic_for_card
 from src.db.models import Card, Topic
 from src.db.session import AsyncSessionLocal
-
-
-_NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
-
-
-def _slugify(text: str, *, max_len: int = 80) -> str:
-    cleaned = _NON_ALNUM_RE.sub("-", text.strip().lower()).strip("-")
-    if not cleaned:
-        return "general"
-    if len(cleaned) <= max_len:
-        return cleaned
-    return cleaned[:max_len].rstrip("-")
 
 
 def infer_topic_key(question: Dict) -> str:
@@ -45,11 +33,7 @@ def infer_topic_key(question: Dict) -> str:
         return explicit.strip().lower()
 
     subject = str(question.get("subject") or question.get("source_subject") or "unknown").strip().lower()
-    header = str(question.get("source_header") or "").strip()
-    if header:
-        tail = header.split(">")[-1].strip()
-        return f"{subject}:{_slugify(tail)}"
-    return f"{subject}:core"
+    return topic_for_card(subject, str(question.get("query") or ""), question.get("source_header"))
 
 
 def load_questions(path: Path) -> List[Dict]:

@@ -1,6 +1,15 @@
 from __future__ import annotations
 
+import pytest
+
 from src.skills.path_planner import LearningPathPlanner, PathNode
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
 
 
 def _node(
@@ -73,3 +82,26 @@ def test_order_nodes_uses_priority_when_no_prerequisites():
         prerequisites=[],
     )
     assert [n.topic_key for n in ordered] == ["dbms:index", "dbms:sql"]
+
+
+async def _build_path(taxonomy_keys, mastery_keys):
+    from types import SimpleNamespace as Row
+
+    mastery = [Row(subject="os", topic_key=k, mastery_score=0.0) for k in mastery_keys]
+    taxonomy = [Row(subject="os", topic_key=k, display_name=k) for k in taxonomy_keys]
+    rows = iter([mastery, [], taxonomy, []])
+
+    class Session:
+        async def execute(self, _statement):
+            batch = next(rows)
+            return Row(scalars=lambda: Row(all=lambda: batch))
+
+    return [n.topic_key for n in await LearningPathPlanner().build_path(db=Session(), user_id=1)]
+
+
+async def test_path_leaves_out_topics_that_are_not_on_the_graph():
+    assert await _build_path(["os:deadlock"], ["os:deadlock", "os:unsorted"]) == ["os:deadlock"]
+
+
+async def test_path_falls_back_to_studied_topics_without_a_graph():
+    assert await _build_path([], ["os:unsorted"]) == ["os:unsorted"]

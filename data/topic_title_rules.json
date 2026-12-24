@@ -1,0 +1,792 @@
+[
+ {
+  "topic_key": "cn:congestion-control",
+  "title_patterns": [
+   "*congestion*",
+   "*four-senders*"
+  ]
+ },
+ {
+  "topic_key": "cn:tcp-connection-management",
+  "title_patterns": [
+   "*tcp-connection*",
+   "*three-way-handshake*",
+   "*syn-flood*"
+  ]
+ },
+ {
+  "topic_key": "cn:tcp-rtt-and-timeout",
+  "title_patterns": [
+   "*round-trip-time*",
+   "*estimating-the-round*",
+   "*retransmission-timeout*",
+   "*doubling-the-timeout*",
+   "*timeout-interval*"
+  ]
+ },
+ {
+  "topic_key": "cn:tcp-reliable-transfer",
+  "title_patterns": [
+   "*tcp-reliable*",
+   "*fast-retransmit*",
+   "*tcp-sender*",
+   "*go-back-n-or-selective*"
+  ]
+ },
+ {
+  "topic_key": "cn:tcp-segment-structure",
+  "title_patterns": [
+   "*tcp-segment*",
+   "*sequence-number*",
+   "*acknowledgment-number*"
+  ]
+ },
+ {
+  "topic_key": "cn:pipelining-gbn-sr",
+  "title_patterns": [
+   "*pipelined*",
+   "*go-back-n*",
+   "*selective-repeat*",
+   "*gbn*"
+  ]
+ },
+ {
+  "topic_key": "cn:reliable-data-transfer",
+  "title_patterns": [
+   "*reliable-data-transfer*",
+   "*rdt2*",
+   "*rdt3*",
+   "*building-a-reliable*"
+  ]
+ },
+ {
+  "topic_key": "cn:udp",
+  "title_patterns": [
+   "*udp*"
+  ]
+ },
+ {
+  "topic_key": "cn:multiplexing-demultiplexing",
+  "title_patterns": [
+   "*multiplexing*",
+   "*demultiplexing*",
+   "*web-servers-and-tcp*"
+  ]
+ },
+ {
+  "topic_key": "cn:transport-layer",
+  "title_patterns": [
+   "*transport-layer*",
+   "*relationship-between-transport*",
+   "*overview-of-the-transport*"
+  ]
+ },
+ {
+  "topic_key": "cn:cdn",
+  "title_patterns": [
+   "*content-distribution*",
+   "*cluster-selection*",
+   "*netflix*",
+   "*youtube*",
+   "*cdn*"
+  ]
+ },
+ {
+  "topic_key": "cn:video-streaming",
+  "title_patterns": [
+   "*internet-video*",
+   "*streaming-and-dash*",
+   "*http-streaming*",
+   "*dash*"
+  ]
+ },
+ {
+  "topic_key": "cn:peer-to-peer",
+  "title_patterns": [
+   "*p2p*",
+   "*peer-to-peer*",
+   "*bittorrent*",
+   "*scalability-of-p2p*"
+  ]
+ },
+ {
+  "topic_key": "cn:dns",
+  "title_patterns": [
+   "*dns*"
+  ]
+ },
+ {
+  "topic_key": "cn:web-caching",
+  "title_patterns": [
+   "*web-cach*",
+   "*conditional-get*",
+   "*proxy*"
+  ]
+ },
+ {
+  "topic_key": "cn:cookies-and-state",
+  "title_patterns": [
+   "*cookie*",
+   "*user-server-interaction*"
+  ]
+ },
+ {
+  "topic_key": "cn:http",
+  "title_patterns": [
+   "*http*",
+   "*overview-of-http*",
+   "*non-persistent*",
+   "*persistent-connection*",
+   "*request-message*",
+   "*response-message*",
+   "*server-push*"
+  ]
+ },
+ {
+  "topic_key": "cn:application-layer-protocols",
+  "title_patterns": [
+   "*application-layer-protocol*"
+  ]
+ },
+ {
+  "topic_key": "cn:transport-services",
+  "title_patterns": [
+   "*transport-services*",
+   "*services-not-provided*",
+   "*timing*"
+  ]
+ },
+ {
+  "topic_key": "cn:client-server-and-sockets",
+  "title_patterns": [
+   "*processes-communicating*",
+   "*client-and-server*",
+   "*interface-between-the-process*",
+   "*addressing-process*",
+   "*socket*"
+  ]
+ },
+ {
+  "topic_key": "cn:application-layer",
+  "title_patterns": [
+   "*application*",
+   "*network-application-architecture*"
+  ]
+ },
+ {
+  "topic_key": "cn:network-security-intro",
+  "title_patterns": [
+   "*bad-guys*",
+   "*malware*",
+   "*ddos*",
+   "*sniff*",
+   "*masquerade*",
+   "*firewall*",
+   "*tls*",
+   "*ssl*",
+   "*security*",
+   "*ipsec*",
+   "*cryptograph*",
+   "*cipher*",
+   "*digital-signature*",
+   "*rsa*",
+   "*authentication*",
+   "*message-integrity*"
+  ]
+ },
+ {
+  "topic_key": "cn:protocol-layering",
+  "title_patterns": [
+   "*layered-architecture*",
+   "*protocol-layering*",
+   "*encapsulation*",
+   "*osi*"
+  ]
+ },
+ {
+  "topic_key": "cn:physical-layer",
+  "title_patterns": [
+   "*physical-layer*"
+  ]
+ },
+ {
+  "topic_key": "cn:link-layer",
+  "title_patterns": [
+   "*link-layer*",
+   "*ethernet*",
+   "*mac-*",
+   "*arp*",
+   "*error-detection*",
+   "*error-correction*",
+   "*crc*",
+   "*switched-local*",
+   "*random-access*",
+   "*csma*",
+   "*aloha*",
+   "*taking-turns*",
+   "*polling*"
+  ]
+ },
+ {
+  "topic_key": "cn:network-layer",
+  "title_patterns": [
+   "*network-layer*",
+   "*ip-address*",
+   "*ipv4*",
+   "*ipv6*",
+   "*cidr*",
+   "*subnet*",
+   "*nat*",
+   "*dhcp*",
+   "*icmp*",
+   "*datagram*",
+   "*forwarding*",
+   "*routing*",
+   "*link-state*",
+   "*distance-vector*",
+   "*ospf*",
+   "*bgp*",
+   "*sdn*",
+   "*openflow*",
+   "*router*",
+   "*autonomous-system*",
+   "*route-selection*"
+  ]
+ },
+ {
+  "topic_key": "cn:delay-and-loss",
+  "title_patterns": [
+   "*delay*",
+   "*packet-loss*",
+   "*queuing*",
+   "*propagation*",
+   "*traceroute*",
+   "*throughput*",
+   "*end-to-end*",
+   "*end-system*"
+  ]
+ },
+ {
+  "topic_key": "cn:network-core",
+  "title_patterns": [
+   "*network-of-networks*",
+   "*forwarding-table*",
+   "*packet-switch*",
+   "*circuit-switch*",
+   "*store-and-forward*",
+   "*isp*",
+   "*network-core*"
+  ]
+ },
+ {
+  "topic_key": "cn:physical-media",
+  "title_patterns": [
+   "*twisted-pair*",
+   "*coaxial*",
+   "*fiber-optic*",
+   "*radio-channel*",
+   "*satellite*",
+   "*wide-area-wireless*",
+   "*physical-media*"
+  ]
+ },
+ {
+  "topic_key": "cn:network-edge",
+  "title_patterns": [
+   "*network-edge*",
+   "*access-network*",
+   "*access-in-the-enterprise*",
+   "*dsl*",
+   "*cable*",
+   "*ftth*"
+  ]
+ },
+ {
+  "topic_key": "cn:protocols",
+  "title_patterns": [
+   "*what-is-a-protocol*",
+   "*network-protocols*"
+  ]
+ },
+ {
+  "topic_key": "cn:internet-overview",
+  "title_patterns": [
+   "*what-is-the-internet*",
+   "*chapter-1-introduction*",
+   "*services-description*",
+   "*nuts-and-bolts*",
+   "*road-mapping*",
+   "*history-of-computer*"
+  ]
+ },
+ {
+  "topic_key": "dbms:web-architectures",
+  "title_patterns": [
+   "*web-architectures*",
+   "*three-tier*",
+   "*distributed*"
+  ]
+ },
+ {
+  "topic_key": "dbms:application-dev",
+  "title_patterns": [
+   "*application-dev*",
+   "*jdbc*",
+   "*odbc*",
+   "*embedded-sql*",
+   "*cursor*",
+   "*sqlj*",
+   "*dynamic-sql*"
+  ]
+ },
+ {
+  "topic_key": "dbms:transactions",
+  "title_patterns": [
+   "*transaction*",
+   "*acid*",
+   "*concurrency*",
+   "*recovery*",
+   "*serializab*",
+   "*lock*",
+   "*two-phase*",
+   "*timestamp*",
+   "*log*",
+   "*undo*",
+   "*redo*",
+   "*wal*",
+   "*deadlock*",
+   "*phantom*",
+   "*isolation*",
+   "*schedule*",
+   "*commit*",
+   "*abort*",
+   "*rollback*"
+  ]
+ },
+ {
+  "topic_key": "dbms:storage-and-indexing",
+  "title_patterns": [
+   "*storage*",
+   "*index*",
+   "*b-tree*",
+   "*b-plus*",
+   "*hash*",
+   "*heap-file*",
+   "*sorted-file*",
+   "*disk*",
+   "*page*",
+   "*buffer*",
+   "*clustered*"
+  ]
+ },
+ {
+  "topic_key": "dbms:views",
+  "title_patterns": [
+   "*view*",
+   "*data-independence*"
+  ]
+ },
+ {
+  "topic_key": "dbms:triggers",
+  "title_patterns": [
+   "*trigger*",
+   "*active-database*"
+  ]
+ },
+ {
+  "topic_key": "dbms:nested-queries",
+  "title_patterns": [
+   "*nested*",
+   "*subquer*",
+   "*set-operation*",
+   "*exists*",
+   "*in-operator*",
+   "*union*",
+   "*intersect*",
+   "*except*"
+  ]
+ },
+ {
+  "topic_key": "dbms:sql-queries",
+  "title_patterns": [
+   "*sql-quer*",
+   "*select*",
+   "*join*",
+   "*aggregat*",
+   "*group-by*",
+   "*having*",
+   "*where*",
+   "*order-by*",
+   "*like*",
+   "*null*",
+   "*distinct*",
+   "*rename*",
+   "*string-operation*",
+   "*functions-and-procedures*"
+  ]
+ },
+ {
+  "topic_key": "dbms:schema-refinement",
+  "title_patterns": [
+   "*schema-refinement*",
+   "*normaliz*",
+   "*normal-form*",
+   "*functional-depend*",
+   "*decomposition*",
+   "*bcnf*",
+   "*3nf*",
+   "*2nf*",
+   "*1nf*",
+   "*closure*",
+   "*lossless*",
+   "*dependency-preserv*"
+  ]
+ },
+ {
+  "topic_key": "dbms:integrity-constraints",
+  "title_patterns": [
+   "*integrity*",
+   "*foreign-key*",
+   "*primary-key*",
+   "*assertion*",
+   "*check-*",
+   "*referential*",
+   "*domain-constraint*"
+  ]
+ },
+ {
+  "topic_key": "dbms:sql-ddl",
+  "title_patterns": [
+   "*sql-ddl*",
+   "*schema-definition*",
+   "*create-table*",
+   "*alter-table*",
+   "*drop-table*",
+   "*data-definition*",
+   "*basic-schema*"
+  ]
+ },
+ {
+  "topic_key": "dbms:relational-algebra",
+  "title_patterns": [
+   "*relational-algebra*",
+   "*project*",
+   "*cartesian*",
+   "*natural-join*",
+   "*division*",
+   "*relational-calculus*",
+   "*tuple-relational*",
+   "*domain-relational*"
+  ]
+ },
+ {
+  "topic_key": "dbms:er-to-relational-mapping",
+  "title_patterns": [
+   "*er-to-relational*",
+   "*mapping-er*",
+   "*converting-er*"
+  ]
+ },
+ {
+  "topic_key": "dbms:er-advanced",
+  "title_patterns": [
+   "*er-advanced*",
+   "*weak-entit*",
+   "*aggregation*",
+   "*hierarch*",
+   "*specialization*",
+   "*generalization*",
+   "*isa*"
+  ]
+ },
+ {
+  "topic_key": "dbms:er-constraints",
+  "title_patterns": [
+   "*er-constraint*",
+   "*participation*",
+   "*cardinality*",
+   "*key-constraint*"
+  ]
+ },
+ {
+  "topic_key": "dbms:er-model",
+  "title_patterns": [
+   "*er-model*",
+   "*entity-relationship*",
+   "*entity-set*",
+   "*relationship-set*",
+   "*attribute*"
+  ]
+ },
+ {
+  "topic_key": "dbms:conceptual-design",
+  "title_patterns": [
+   "*conceptual*",
+   "*database-design*"
+  ]
+ },
+ {
+  "topic_key": "dbms:relational-model",
+  "title_patterns": [
+   "*relational-model*",
+   "*relation-*",
+   "*tuple*",
+   "*schema*"
+  ]
+ },
+ {
+  "topic_key": "dbms:intro-to-dbms",
+  "title_patterns": [
+   "*intro*",
+   "*database-management*",
+   "*database-system*",
+   "*data-model*",
+   "*database-language*"
+  ]
+ },
+ {
+  "topic_key": "os:security-and-protection",
+  "title_patterns": [
+   "*security*",
+   "*protection*",
+   "*access-control*",
+   "*authentication*",
+   "*trusted*",
+   "*sandbox*",
+   "*capability*",
+   "*acl*"
+  ]
+ },
+ {
+  "topic_key": "os:deadlock",
+  "title_patterns": [
+   "*deadlock*",
+   "*banker*",
+   "*ostrich*",
+   "*resource-allocation-graph*",
+   "*starvation*",
+   "*livelock*"
+  ]
+ },
+ {
+  "topic_key": "os:file-systems",
+  "title_patterns": [
+   "*file-system*",
+   "*file-allocation*",
+   "*directory*",
+   "*inode*",
+   "*fat*",
+   "*ext*",
+   "*ntfs*",
+   "*free-space*",
+   "*journaling*",
+   "*mount*",
+   "*link*"
+  ]
+ },
+ {
+  "topic_key": "os:input-output",
+  "title_patterns": [
+   "*input-output*",
+   "*i-o*",
+   "*io-*",
+   "*dma*",
+   "*interrupt*",
+   "*device-driver*",
+   "*disk-scheduling*",
+   "*raid*",
+   "*ssd*",
+   "*block-device*",
+   "*character-device*"
+  ]
+ },
+ {
+  "topic_key": "os:virtual-memory",
+  "title_patterns": [
+   "*virtual-memory*",
+   "*page-replacement*",
+   "*page-fault*",
+   "*page-table*",
+   "*paging*",
+   "*page-buffer*",
+   "*tlb*",
+   "*demand-paging*",
+   "*thrashing*",
+   "*working-set*",
+   "*lru*",
+   "*fifo*",
+   "*clock-algorithm*",
+   "*optimal*",
+   "*frame-allocation*",
+   "*copy-on-write*",
+   "*memory-mapped*"
+  ]
+ },
+ {
+  "topic_key": "os:memory-management",
+  "title_patterns": [
+   "*memory-management*",
+   "*address-space*",
+   "*segmentation*",
+   "*base-and-limit*",
+   "*swapping*",
+   "*fragmentation*",
+   "*memory-allocation*",
+   "*contiguous*",
+   "*buddy-system*",
+   "*slab*",
+   "*free-list*",
+   "*first-fit*",
+   "*best-fit*",
+   "*worst-fit*"
+  ]
+ },
+ {
+  "topic_key": "os:synchronization",
+  "title_patterns": [
+   "*synchronization*",
+   "*mutex*",
+   "*semaphore*",
+   "*monitor*",
+   "*race-condition*",
+   "*critical-section*",
+   "*peterson*",
+   "*bakery*",
+   "*spinlock*",
+   "*condition-variable*",
+   "*producer-consumer*",
+   "*readers-writers*",
+   "*dining-philosopher*",
+   "*barrier*",
+   "*test-and-set*",
+   "*compare-and-swap*",
+   "*futex*"
+  ]
+ },
+ {
+  "topic_key": "os:scheduling",
+  "title_patterns": [
+   "*scheduling*",
+   "*round-robin*",
+   "*shortest-job*",
+   "*priority-*",
+   "*multilevel*",
+   "*fcfs*",
+   "*sjf*",
+   "*srtf*",
+   "*cfs*",
+   "*real-time*",
+   "*preemptive*",
+   "*non-preemptive*",
+   "*cpu-bound*",
+   "*io-bound*"
+  ]
+ },
+ {
+  "topic_key": "os:inter-process-communication",
+  "title_patterns": [
+   "*inter-process*",
+   "*ipc*",
+   "*shared-memory*",
+   "*message-passing*",
+   "*pipe*",
+   "*signal*",
+   "*remote-procedure*",
+   "*rpc*",
+   "*client-server*"
+  ]
+ },
+ {
+  "topic_key": "os:threads",
+  "title_patterns": [
+   "*thread*",
+   "*pthread*",
+   "*user-level-thread*",
+   "*kernel-thread*",
+   "*multithread*",
+   "*concurren*"
+  ]
+ },
+ {
+  "topic_key": "os:processes",
+  "title_patterns": [
+   "*process*",
+   "*fork*",
+   "*exec*",
+   "*wait*",
+   "*context-switch*",
+   "*pcb*",
+   "*process-control*",
+   "*process-state*",
+   "*process-creation*",
+   "*process-termination*"
+  ]
+ },
+ {
+  "topic_key": "os:virtual-machines",
+  "title_patterns": [
+   "*virtual-machine*",
+   "*hypervisor*",
+   "*vmm*",
+   "*container*",
+   "*docker*"
+  ]
+ },
+ {
+  "topic_key": "os:os-structure",
+  "title_patterns": [
+   "*os-structure*",
+   "*monolithic*",
+   "*microkernel*",
+   "*layered-*",
+   "*modular*",
+   "*kernel-*"
+  ]
+ },
+ {
+  "topic_key": "os:system-calls",
+  "title_patterns": [
+   "*system-call*",
+   "*syscall*",
+   "*posix*",
+   "*api-*"
+  ]
+ },
+ {
+  "topic_key": "os:os-concepts",
+  "title_patterns": [
+   "*os-concept*",
+   "*operating-system-concept*"
+  ]
+ },
+ {
+  "topic_key": "os:os-zoo",
+  "title_patterns": [
+   "*os-zoo*",
+   "*operating-system-zoo*"
+  ]
+ },
+ {
+  "topic_key": "os:computer-hardware-basics",
+  "title_patterns": [
+   "*computer-hardware*",
+   "*hardware-*",
+   "*cpu-*",
+   "*bus-*",
+   "*boot*"
+  ]
+ },
+ {
+  "topic_key": "os:history-of-os",
+  "title_patterns": [
+   "*history*"
+  ]
+ },
+ {
+  "topic_key": "os:introduction",
+  "title_patterns": [
+   "*introduction*",
+   "*what-is-an-operating*"
+  ]
+ }
+]
