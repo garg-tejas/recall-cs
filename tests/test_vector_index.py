@@ -25,6 +25,10 @@ SEARCH = """
 """
 
 
+# Shadows the real table for this connection. INCLUDING ALL copies the migrated index too.
+EMPTY_COPY = "CREATE TEMP TABLE document_chunks (LIKE public.document_chunks INCLUDING ALL)"
+
+
 def _vectors(rng: np.random.Generator, centres: np.ndarray, count: int) -> np.ndarray:
     points = centres[rng.integers(0, len(centres), count)] + rng.normal(0, 0.04, (count, 384))
     return points / np.linalg.norm(points, axis=1, keepdims=True)
@@ -48,8 +52,7 @@ def test_index_recall_against_exact_scan() -> None:
     stored, queries = _vectors(rng, centres, 1500), _vectors(rng, centres, 25)
 
     with psycopg.connect(_database_url_for_psycopg(os.environ["DATABASE_URL"])) as conn:
-        # Everything below is rolled back, including the delete.
-        conn.execute("DELETE FROM document_chunks")
+        conn.execute(EMPTY_COPY)
         _insert(conn, stored, MODEL)
         conn.execute("SET LOCAL enable_seqscan = off")
         conn.execute("SET LOCAL enable_bitmapscan = off")
@@ -63,13 +66,13 @@ def test_index_recall_against_exact_scan() -> None:
             recalls.append(len(found & exact) / 10)
         conn.rollback()
 
-    assert "ix_document_chunks_embedding_vector" in plan
+    assert "Index Scan using document_chunks_embedding_vector_idx" in plan
     assert np.mean(recalls) >= 0.9
 
 
 def test_search_returns_as_many_candidates_as_requested(monkeypatch) -> None:
     rng = np.random.default_rng(1)
-    vectors = _vectors(rng, rng.normal(0, 0.05, (5, 384)), 200)
+    vectors = _vectors(rng, np.zeros((1, 384)), 200)
 
     class Model:
         def encode(self, _texts, **_kwargs):
@@ -77,7 +80,7 @@ def test_search_returns_as_many_candidates_as_requested(monkeypatch) -> None:
 
     url = _database_url_for_psycopg(os.environ["DATABASE_URL"])
     with psycopg.connect(url) as conn:
-        conn.execute("DELETE FROM document_chunks")
+        conn.execute(EMPTY_COPY)
         _insert(conn, vectors, EMBEDDING_MODEL)
         for option in ("enable_seqscan", "enable_bitmapscan", "enable_sort"):
             conn.execute(f"SET LOCAL {option} = off")
