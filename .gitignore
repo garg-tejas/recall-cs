@@ -32,3 +32,6 @@ frontend/.env.local
 
 # Evaluation artifacts
 eval/generation/output/*
+
+# Local embedding cache, rebuilt from data/chunks.jsonl
+data/embeddings_cache.npz

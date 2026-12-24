@@ -22,6 +22,12 @@ def _database_reachable() -> bool:
     return True
 
 
+@pytest.fixture(autouse=True)
+def _isolated_embedding_cache(monkeypatch, tmp_path):
+    """Fixture chunks must not overwrite the real corpus cache under data/."""
+    monkeypatch.setattr("src.rag.dense.EMBEDDING_CACHE_PATH", tmp_path / "embeddings.npz")
+
+
 def pytest_configure(config: pytest.Config) -> None:
     config.addinivalue_line(
         "markers", "needs_db: requires the Postgres configured in DATABASE_URL"
