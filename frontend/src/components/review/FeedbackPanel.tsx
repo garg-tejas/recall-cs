@@ -15,7 +15,12 @@ interface FeedbackPanelProps {
   onBackToDashboard: () => void
 }
 
-type FeedbackTone = 'info' | 'success' | 'warning' | 'danger'
+const VERDICT_TONES = {
+  correct: 'success',
+  partially_correct: 'warning',
+  incorrect: 'danger',
+  ungraded: 'info',
+} as const
 
 function normalizeLabel(value: string): string {
   return value
@@ -33,12 +38,7 @@ export default function FeedbackPanel({
   onBackToDashboard,
 }: FeedbackPanelProps) {
   const normalizedVerdict = (result.verdict || 'n/a').toLowerCase()
-  const shouldRemediate = useMemo(() => {
-    if (typeof result.should_remediate === 'boolean') {
-      return result.should_remediate
-    }
-    return verdictBucket(result.verdict) === 'incorrect' || verdictBucket(result.verdict) === 'partially_correct'
-  }, [normalizedVerdict, result.should_remediate])
+  const shouldRemediate = result.should_remediate
 
   const conceptSummary = useMemo(() => {
     const text = (result.concept_summary || '').trim()
@@ -54,14 +54,8 @@ export default function FeedbackPanel({
       .slice(0, 3)
   }, [result.where_you_missed])
 
-  const verdictTone = useMemo<FeedbackTone>(() => {
-    if (normalizedVerdict.includes('dont_know') || normalizedVerdict.includes("don't_know")) return 'warning'
-    if (normalizedVerdict.includes('grading_error') || normalizedVerdict.includes('error')) return 'info'
-    if (normalizedVerdict.includes('incorrect')) return 'danger'
-    if (normalizedVerdict.includes('partial')) return 'warning'
-    if (normalizedVerdict.includes('correct')) return 'success'
-    return 'info'
-  }, [normalizedVerdict])
+  const verdictTone =
+    normalizedVerdict === 'dont_know' ? 'warning' : VERDICT_TONES[verdictBucket(result.verdict)]
 
   const scoreLabel = useMemo(() => {
     if (verdictBucket(result.verdict) === 'ungraded') return 'Unavailable'
@@ -89,7 +83,7 @@ export default function FeedbackPanel({
       tone="default"
       padding="lg"
       kicker="Feedback"
-      title={normalizedVerdict.includes('grading_error') ? 'Check the reference.' : 'Compare your reasoning.'}
+      title={normalizedVerdict === 'grading_error' ? 'Check the reference.' : 'Compare your reasoning.'}
       subtitle="Model feedback is a study aid. Inspect the reference before continuing."
       actions={<Badge tone={verdictTone}>{verdictLabel}</Badge>}
     >
@@ -105,14 +99,14 @@ export default function FeedbackPanel({
         /> : null}
       </div>
 
-      {normalizedVerdict.includes('dont_know') ? (
+      {normalizedVerdict === 'dont_know' ? (
         <section className="review-feedback-panel__section">
           <h4>Skipped — failed recall</h4>
           <p>This card has been recorded as a missed recall. Review the reference answer below to reinforce the concept.</p>
         </section>
       ) : null}
 
-      {normalizedVerdict.includes('grading_error') ? (
+      {normalizedVerdict === 'grading_error' ? (
         <section className="review-feedback-panel__section">
           <h4>Grading unavailable</h4>
           <p>We could not grade your answer automatically this time. Please review the reference answer below and self-assess.</p>

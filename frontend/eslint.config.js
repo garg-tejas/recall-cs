@@ -1,6 +1,6 @@
 import tseslint from "@typescript-eslint/eslint-plugin";
 import tsParser from "@typescript-eslint/parser";
-import reactRefresh from "eslint-plugin-react-refresh";
+import reactHooks from "eslint-plugin-react-hooks";
 
 export default [
   {
@@ -17,17 +17,10 @@ export default [
           jsx: true,
         },
       },
-      globals: {
-        window: "readonly",
-        document: "readonly",
-        navigator: "readonly",
-        console: "readonly",
-        fetch: "readonly",
-      },
     },
     plugins: {
       "@typescript-eslint": tseslint,
-      "react-refresh": reactRefresh,
+      "react-hooks": reactHooks,
     },
     rules: {
       ...tseslint.configs.recommended.rules,
@@ -41,7 +34,8 @@ export default [
       ],
       "@typescript-eslint/no-explicit-any": "error",
       "@typescript-eslint/ban-ts-comment": "off",
-      "react-refresh/only-export-components": "off",
+      "react-hooks/rules-of-hooks": "error",
+      "react-hooks/exhaustive-deps": "error",
     },
   },
 ];

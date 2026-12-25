@@ -1,10 +1,12 @@
+export function clampLimit(value: number): number {
+  return Math.max(1, Math.min(100, Math.round(value)))
+}
+
 export interface ReviewSessionScopeState {
   topics?: string[] | null
   subject?: string | null
   limit?: number | null
   pathTopicsOrdered?: string[] | null
-  preferredTopic?: string | null
-  source?: 'learning-path' | 'setup' | null
 }
 
 export interface ReviewSummaryState {

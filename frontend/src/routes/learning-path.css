@@ -301,7 +301,7 @@
   animation: learning-path-node-pulse 1.8s ease-in-out infinite;
 }
 
-.learning-path__graph-node--unlocked {
+.learning-path__graph-node--upcoming {
   border-color: rgba(243, 178, 95, 0.74);
   background: linear-gradient(145deg, rgba(84, 61, 37, 0.98), rgba(23, 39, 47, 0.98));
   color: #fff5e5;

@@ -1,6 +1,7 @@
 import { useMemo } from 'react'
 
-import { Badge, Button } from '../ui'
+import Badge from '../ui/Badge'
+import Button from '../ui/Button'
 
 interface TopicScopeControlsProps {
   availableTopics: string[]

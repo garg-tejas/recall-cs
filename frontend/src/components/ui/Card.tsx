@@ -3,7 +3,7 @@ import type { HTMLAttributes, ReactNode } from 'react'
 import { cx } from './cx'
 
 type CardTone = 'default' | 'inset' | 'accent'
-type CardPadding = 'sm' | 'md' | 'lg'
+type CardPadding = 'md' | 'lg'
 
 export interface CardProps extends HTMLAttributes<HTMLDivElement> {
   title?: string
@@ -12,7 +12,6 @@ export interface CardProps extends HTMLAttributes<HTMLDivElement> {
   actions?: ReactNode
   tone?: CardTone
   padding?: CardPadding
-  interactive?: boolean
 }
 
 export default function Card({
@@ -22,7 +21,6 @@ export default function Card({
   actions,
   tone = 'default',
   padding = 'md',
-  interactive = false,
   className,
   children,
   ...rest
@@ -33,7 +31,6 @@ export default function Card({
         'ui-card',
         `ui-card--${tone}`,
         `ui-card--pad-${padding}`,
-        interactive && 'ui-card--interactive',
         className,
       )}
       {...rest}

@@ -1,20 +1,20 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 
 import { useAuth as useClerkAuth } from '@clerk/react'
 
 import { clerkLogin, getMe, logout } from '../api/auth'
 import { setAuthFailureHandler, setReauthenticateHandler, tokenManager } from '../api/client'
-import type { TokenResponse, UserOut } from '../api/types'
+import type { ApiError } from '../api/client'
+import type { UserOut } from '../api/types'
 
 type AuthStatus = 'unknown' | 'authenticated' | 'unauthenticated'
 
 export interface AuthContextValue {
   status: AuthStatus
   user: UserOut | null
-  accessToken: string | null
-  setTokenPair: (tokens: TokenResponse) => void
   clearSession: () => void
-  refreshUser: () => Promise<void>
+  /** Exchange the Clerk session again after the first attempt failed. */
+  retrySignIn: () => void
 }
 
 const AuthContext = createContext<AuthContextValue | null>(null)
@@ -46,11 +46,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [status, setStatus] = useState<AuthStatus>('unknown')
 
   const clerkAuth = useClerkAuth()
+  const { isLoaded, isSignedIn } = clerkAuth
   const clerkRef = useRef(clerkAuth)
-  clerkRef.current = clerkAuth
+  useEffect(() => {
+    clerkRef.current = clerkAuth
+  })
   const exchangeAttempted = useRef(false)
+  const [signInAttempt, setSignInAttempt] = useState(0)
 
-  const clearSession = async () => {
+  const clearSession = useCallback(async () => {
     // Best-effort: tell backend to revoke refresh token
     try {
       await logout()
@@ -70,27 +74,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         // ignore — the local session is already cleared
       }
     }
-  }
+  }, [])
 
-  const setTokenPair = (tokens: TokenResponse) => {
-    setAccessToken(tokens.access_token)
-    tokenManager.setTokens(tokens.access_token, tokens.refresh_token)
-    writeStoredToken(ACCESS_KEY, tokens.access_token)
-    // NOTE: refresh token is kept ONLY in memory (tokenManager) and never
-    // persisted to sessionStorage. This limits XSS impact to the short-lived
-    // access token only. On page reload the user re-authenticates via Clerk.
-  }
-
-  const refreshUser = async () => {
-    if (!tokenManager.getAccessToken()) {
-      setStatus('unauthenticated')
-      setUser(null)
-      return
-    }
-    const me = await getMe()
-    setUser(me)
-    setStatus('authenticated')
-  }
+  const retrySignIn = useCallback(() => {
+    exchangeAttempted.current = false
+    setStatus('unknown')
+    setSignInAttempt((attempt) => attempt + 1)
+  }, [])
 
   // Keep tokenManager in step with the stored access token. The in-memory refresh
   // token must survive this, so only the access token is replaced.
@@ -123,64 +113,67 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
     })
     return () => setReauthenticateHandler(null)
-  }, [])
+  }, [clearSession])
 
   // Validate existing tokens by fetching /me whenever accessToken changes.
   useEffect(() => {
     let cancelled = false
     const run = async () => {
       if (!accessToken) {
-        if (!cancelled) {
-          setUser(null)
-          // Only mark unauthenticated if Clerk has finished loading and user is not signed in.
-          if (clerkAuth.isLoaded && !clerkAuth.isSignedIn) {
-            setStatus('unauthenticated')
-          }
-        }
+        setUser(null)
         return
       }
-      tokenManager.setAccessToken(accessToken)
       try {
         const me = await getMe()
         if (cancelled) return
         setUser(me)
         setStatus('authenticated')
-      } catch {
+      } catch (err) {
         if (cancelled) return
-        // Stored token is invalid — clear it.
-        void clearSession()
+        if ((err as ApiError).status_code === 401) {
+          void clearSession()
+        } else {
+          // Offline or a server fault says nothing about the token: keep the session and
+          // let each page report its own failed requests.
+          setStatus('authenticated')
+        }
       }
     }
     run()
     return () => {
       cancelled = true
     }
-  }, [accessToken])
+  }, [accessToken, clearSession])
 
   // Sync Clerk sign-in state with our backend tokens.
   useEffect(() => {
     let cancelled = false
 
     const run = async () => {
-      if (!clerkAuth.isLoaded) return
+      if (!isLoaded) return
 
-      if (clerkAuth.isSignedIn) {
+      if (isSignedIn) {
         // If we already have backend tokens, nothing to do.
         if (accessToken) return
 
         // Avoid duplicate exchange attempts.
         if (exchangeAttempted.current) return
         exchangeAttempted.current = true
+        setStatus('unknown')
 
         try {
-          const sessionToken = await clerkAuth.getToken()
+          const sessionToken = await clerkRef.current.getToken()
           if (!sessionToken) {
             if (!cancelled) setStatus('unauthenticated')
             return
           }
           const tokens = await clerkLogin({ session_token: sessionToken })
           if (cancelled) return
-          setTokenPair(tokens)
+          // The refresh token is kept only in memory, never in sessionStorage, which limits
+          // what XSS can steal. After a reload the Clerk session is exchanged again.
+          tokenManager.setTokens(tokens.access_token, tokens.refresh_token)
+          writeStoredToken(ACCESS_KEY, tokens.access_token)
+          setAccessToken(tokens.access_token)
           // /me will be fetched by the accessToken effect above.
         } catch {
           if (cancelled) return
@@ -191,7 +184,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         exchangeAttempted.current = false
         if (accessToken) {
           void clearSession()
-        } else if (status !== 'unauthenticated') {
+        } else {
           setStatus('unauthenticated')
         }
       }
@@ -201,18 +194,16 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     return () => {
       cancelled = true
     }
-  }, [clerkAuth.isLoaded, clerkAuth.isSignedIn, accessToken])
+  }, [isLoaded, isSignedIn, accessToken, signInAttempt, clearSession])
 
   const value = useMemo<AuthContextValue>(
     () => ({
       status,
       user,
-      accessToken,
-      setTokenPair,
       clearSession,
-      refreshUser,
+      retrySignIn,
     }),
-    [status, user, accessToken]
+    [status, user, clearSession, retrySignIn]
   )
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
@@ -224,13 +215,4 @@ export function useAuth(): AuthContextValue {
     throw new Error('useAuth must be used within an AuthProvider')
   }
   return ctx
-}
-
-/**
- * Returns true only when the auth status has resolved (not 'unknown').
- * Use this to gate data-fetching hooks so they don't fire with stale tokens.
- */
-export function useAuthReady(): boolean {
-  const { status } = useAuth()
-  return status !== 'unknown'
 }

@@ -9,9 +9,7 @@ export interface ApiError {
   status_code?: number
 }
 
-/**
- * Token storage interface - can be swapped for sessionStorage or other storage.
- */
+/** Tokens live in memory; the auth context persists the access token. */
 class TokenStorage {
   private accessToken: string | null = null
   private refreshToken: string | null = null
@@ -40,7 +38,7 @@ class TokenStorage {
   }
 }
 
-const tokenStorage = new TokenStorage()
+export const tokenManager = new TokenStorage()
 
 /**
  * Callback to trigger redirect to login when auth fails.
@@ -71,7 +69,7 @@ function renewAccessToken(): Promise<string | null> {
       if (token || !reauthenticate) return token
       const tokens = await reauthenticate()
       if (!tokens) return null
-      tokenStorage.setTokens(tokens.access_token, tokens.refresh_token)
+      tokenManager.setTokens(tokens.access_token, tokens.refresh_token)
       return tokens.access_token
     })
     .finally(() => {
@@ -85,7 +83,7 @@ function renewAccessToken(): Promise<string | null> {
  * Returns the new access token on success, null on failure.
  */
 async function refreshAccessToken(): Promise<string | null> {
-  const refreshToken = tokenStorage.getRefreshToken()
+  const refreshToken = tokenManager.getRefreshToken()
   if (!refreshToken) {
     return null
   }
@@ -105,7 +103,7 @@ async function refreshAccessToken(): Promise<string | null> {
 
     const data = await response.json()
     if (data.access_token && data.refresh_token) {
-      tokenStorage.setTokens(data.access_token, data.refresh_token)
+      tokenManager.setTokens(data.access_token, data.refresh_token)
       return data.access_token
     }
 
@@ -135,7 +133,7 @@ export async function authorizedFetch(
   endpoint: string,
   options: RequestInit = {}
 ): Promise<Response> {
-  const accessToken = tokenStorage.getAccessToken()
+  const accessToken = tokenManager.getAccessToken()
   const send = (token: string | null) =>
     fetch(`${API_BASE_URL}${endpoint}`, {
       ...options,
@@ -147,15 +145,16 @@ export async function authorizedFetch(
     })
 
   const response = await send(accessToken)
-  if (response.status !== 401 || !(accessToken || tokenStorage.getRefreshToken())) {
+  if (response.status !== 401 || !(accessToken || tokenManager.getRefreshToken())) {
     return response
   }
 
   const renewed = await renewAccessToken()
   if (!renewed) {
-    tokenStorage.clear()
+    tokenManager.clear()
     onAuthFailure?.()
-    throw new Error('Authentication failed')
+    const failure: ApiError = { detail: 'Authentication failed', status_code: 401 }
+    throw Object.assign(new Error(failure.detail), failure)
   }
   return send(renewed)
 }
@@ -191,17 +190,4 @@ export async function apiRequest<T>(
   }
 
   return {} as T
-}
-
-/**
- * Exports for token management (used by auth context).
- */
-export const tokenManager = {
-  setTokens: (accessToken: string, refreshToken: string) => {
-    tokenStorage.setTokens(accessToken, refreshToken)
-  },
-  setAccessToken: (accessToken: string) => tokenStorage.setAccessToken(accessToken),
-  getAccessToken: () => tokenStorage.getAccessToken(),
-  getRefreshToken: () => tokenStorage.getRefreshToken(),
-  clear: () => tokenStorage.clear(),
 }

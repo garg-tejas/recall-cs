@@ -114,6 +114,9 @@ export default function DashboardPage() {
     [topics],
   )
 
+  // An empty selection would be sent as "no filter", i.e. every topic.
+  const nothingSelected = availableTopics.length > 0 && selectedTopics.length === 0
+
   const startReview = useCallback(() => {
     navigate('/review/setup', {
       state: {
@@ -210,10 +213,15 @@ export default function DashboardPage() {
             </div>
           </div>
           <div className="dashboard-hero__actions">
-            <Button type="button" size="lg" onClick={startReview}>
+            <Button type="button" size="lg" onClick={startReview} disabled={nothingSelected}>
               Start review session
             </Button>
-            <Button type="button" variant="secondary" onClick={previewLearningPath}>
+            <Button
+              type="button"
+              variant="secondary"
+              onClick={previewLearningPath}
+              disabled={nothingSelected}
+            >
               Preview learning path
             </Button>
             <Button type="button" variant="ghost" onClick={() => navigate('/tutor')}>

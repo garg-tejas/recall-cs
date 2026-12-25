@@ -9,13 +9,13 @@ import FeedbackPanel from './components/review/FeedbackPanel'
 import PageHeader from './components/layout/PageHeader'
 import StateMessage from './components/ui/StateMessage'
 import type { QuizCard, QuizSessionAnswerResponse } from './api/types'
-import './index.css'
+import './styles/index.css'
 import './routes/review.css'
 import './design-preview.css'
 
 // Defensive deny-all fetch adapter. None of the mounted fixture views invokes API/auth hooks.
 globalThis.fetch = async () => { throw new Error('Isolated UI fixture: network operations are disabled.') }
-const fixtureCard: QuizCard = { card_id: 1, topic: 'Operating systems / Memory', question: 'What does paging solve, and what does it leave behind?' }
+const fixtureCard: QuizCard = { card_id: 1, topic: 'Operating systems / Memory', topic_key: 'os:memory', question: 'What does paging solve, and what does it leave behind?' }
 const fixtureResult: QuizSessionAnswerResponse = {
   answer: 'Paging maps fixed-size virtual pages to physical frames. Non-contiguous frames avoid external fragmentation, while unused space within an allocated frame can still cause internal fragmentation.',
   explanation: 'Illustrative source excerpt: fixed-sized pages may be placed in any available frame. The last page of a process need not fill its frame.',

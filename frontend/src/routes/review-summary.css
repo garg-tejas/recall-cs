@@ -10,15 +10,6 @@
   justify-items: start;
 }
 
-.review-summary__hero::before {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: var(--grain-noise);
-  opacity: 0.25;
-  pointer-events: none;
-}
-
 .review-summary__hero-progress .ui-progress__track {
   height: 0.58rem;
 }

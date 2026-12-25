@@ -17,7 +17,6 @@
 .app-shell__content--wide { max-width: 1320px; }
 .layout-stack { display: grid; }
 .layout-stack--sm { gap: var(--space-3); }
-.layout-stack--md { gap: var(--space-4); }
 .layout-stack--lg { gap: var(--space-5); }
 .page-header { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; }
 .page-header__copy { display: grid; gap: 10px; }

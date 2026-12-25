@@ -1,4 +1,3 @@
-import { useMemo } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 
 import PageHeader from '../components/layout/PageHeader'
@@ -32,28 +31,6 @@ export default function ReviewSummaryPage() {
 
   const summary = isSummaryState(location.state) ? location.state : null
 
-  const completionPercent = useMemo(() => {
-    if (!summary || summary.totalCards <= 0) return 0
-    return Math.round((summary.answeredCount / summary.totalCards) * 100)
-  }, [summary])
-
-  const averageScoreLabel = useMemo(() => {
-    if (!summary || summary.averageScore === null) return 'N/A'
-    return `${summary.averageScore.toFixed(1)}/5`
-  }, [summary])
-
-  const averageScorePercent = useMemo(() => {
-    if (!summary || summary.averageScore === null) return 0
-    return Math.max(0, Math.min(100, (summary.averageScore / 5) * 100))
-  }, [summary])
-
-  const scoreTone = useMemo<'success' | 'warning' | 'danger'>(() => {
-    if (!summary || summary.averageScore === null) return 'warning'
-    if (summary.averageScore >= 4) return 'success'
-    if (summary.averageScore >= 3) return 'warning'
-    return 'danger'
-  }, [summary])
-
   if (!summary) {
     return (
       <div className="review-summary layout-stack layout-stack--lg">
@@ -80,6 +57,14 @@ export default function ReviewSummaryPage() {
       </div>
     )
   }
+
+  const { averageScore } = summary
+  const completionPercent =
+    summary.totalCards > 0 ? Math.round((summary.answeredCount / summary.totalCards) * 100) : 0
+  const averageScoreLabel = averageScore === null ? 'N/A' : `${averageScore.toFixed(1)}/5`
+  const averageScorePercent = ((averageScore ?? 0) / 5) * 100
+  const scoreTone =
+    averageScore === null ? 'warning' : averageScore >= 4 ? 'success' : averageScore >= 3 ? 'warning' : 'danger'
 
   return (
     <div className="review-summary layout-stack layout-stack--lg">

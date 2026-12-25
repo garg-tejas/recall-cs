@@ -1,49 +1,34 @@
-import { SignIn } from "@clerk/react";
+import { SignIn, useAuth as useClerkAuth } from "@clerk/react";
+import { useState } from "react";
+import { useLocation, type Location } from "react-router-dom";
+import { useAuth } from "../auth/AuthContext";
 import AuthLayout from "../components/auth/AuthLayout";
-
-const clerkAppearance = {
-  variables: {
-    colorPrimary: "#39d4c7",
-    colorBackground: "rgba(7, 16, 32, 0.0)",
-    colorInputBackground: "rgba(10, 22, 38, 0.75)",
-    colorInputText: "#d8e2ea",
-    colorText: "#d8e2ea",
-    colorTextSecondary: "#9fb0bf",
-    colorNeutral: "#9fb0bf",
-    colorDanger: "#ff7f8b",
-    borderRadius: "0.75rem",
-    fontFamily: "'Satoshi', 'Segoe UI', sans-serif",
-  },
-  elements: {
-    card: { background: "transparent", boxShadow: "none", padding: 0 },
-    rootBox: { width: "100%" },
-    formButtonPrimary: {
-      background: "#39d4c7",
-      color: "#05131a",
-      fontWeight: 600,
-      borderRadius: "999px",
-    },
-    formFieldInput: {
-      background: "rgba(10, 22, 38, 0.75)",
-      border: "1px solid rgba(126, 157, 181, 0.34)",
-      color: "#d8e2ea",
-      borderRadius: "0.5rem",
-    },
-    footerAction: { color: "#9fb0bf" },
-    footerActionLink: { color: "#39d4c7" },
-    identityPreviewText: { color: "#d8e2ea" },
-    socialButtonsBlockButton: {
-      border: "1px solid rgba(126, 157, 181, 0.28)",
-      background: "rgba(16, 28, 42, 0.7)",
-      color: "#d8e2ea",
-      borderRadius: "0.75rem",
-    },
-    dividerLine: { background: "rgba(126, 157, 181, 0.2)" },
-    dividerText: { color: "#9fb0bf" },
-  },
-}
+import { clerkAppearance } from "../components/auth/clerkAppearance";
+import Button from "../components/ui/Button";
+import StateMessage from "../components/ui/StateMessage";
 
 export default function LoginPage() {
+  const { isSignedIn } = useClerkAuth();
+  const { status, clearSession, retrySignIn } = useAuth();
+  const location = useLocation();
+  // Kept from the first render: Clerk's own steps replace the history state.
+  const [returnTo] = useState(() => {
+    const from = (location.state as { from?: Location } | null)?.from;
+    return from ? from.pathname + from.search : "/dashboard";
+  });
+
+  if (isSignedIn && status === "unauthenticated") {
+    return (
+      <AuthLayout mode="login" title="Almost there" subtitle="You are signed in, but your study desk did not open.">
+        <StateMessage title="The server could not start your session" tone="danger">
+          Check your connection and try again.
+        </StateMessage>
+        <Button onClick={retrySignIn}>Try again</Button>
+        <Button variant="ghost" onClick={clearSession}>Use another account</Button>
+      </AuthLayout>
+    );
+  }
+
   return (
     <AuthLayout
       mode="login"
@@ -55,7 +40,7 @@ export default function LoginPage() {
           routing="path"
           path="/login"
           signUpUrl="/signup"
-          fallbackRedirectUrl="/dashboard"
+          fallbackRedirectUrl={returnTo}
           appearance={clerkAppearance}
         />
       </div>

@@ -14,7 +14,7 @@ import type {
 import Button from '../components/ui/Button'
 import StateMessage from '../components/ui/StateMessage'
 import { usePageTitle } from '../hooks/usePageTitle'
-import { appendTutorToken, createTutorReply, finalizeTutorReply } from '../lib/tutor-stream'
+import { appendTutorToken, createTutorReply, finalizeTutorReply, TutorStreamError } from '../lib/tutor-stream'
 import './tutor.css'
 
 type TutorMessage = ChatMessageOut & { incomplete?: boolean }
@@ -41,6 +41,7 @@ export default function TutorPage() {
   const [isLoading, setIsLoading] = useState(false)
   const [isStreaming, setIsStreaming] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [listFailed, setListFailed] = useState(false)
   const [selectedSubject, setSelectedSubject] = useState('')
   const [streamingMsg, setStreamingMsg] = useState<ChatMessageOut | null>(null)
   const messagesEndRef = useRef<HTMLDivElement>(null)
@@ -58,29 +59,15 @@ export default function TutorPage() {
     try {
       const data = await getConversations()
       setConversations(data.conversations || [])
+      setListFailed(false)
     } catch {
-      // silent fail
+      setListFailed(true)
     }
   }, [])
 
   useEffect(() => {
     void loadConversations()
   }, [loadConversations])
-
-  const loadMessages = useCallback(async (id: number) => {
-    const request = ++conversationRequestRef.current
-    setIsLoading(true)
-    try {
-      const data = await getConversation(id)
-      if (request !== conversationRequestRef.current) return
-      setMessages(data.messages || [])
-      setSelectedSubject(data.subject || '')
-    } catch {
-      if (request === conversationRequestRef.current) setError('Failed to load conversation')
-    } finally {
-      if (request === conversationRequestRef.current) setIsLoading(false)
-    }
-  }, [])
 
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
@@ -109,12 +96,22 @@ export default function TutorPage() {
   const handleSelectConversation = useCallback(
     async (id: number) => {
       if (streamControllerRef.current || isLoading) return
-      setActiveConversationId(id)
-      setStreamingMsg(null)
+      const request = ++conversationRequestRef.current
       setError(null)
-      await loadMessages(id)
+      setIsLoading(true)
+      try {
+        const data = await getConversation(id)
+        if (request !== conversationRequestRef.current) return
+        setActiveConversationId(id)
+        setMessages(data.messages || [])
+        setSelectedSubject(data.subject || '')
+      } catch {
+        if (request === conversationRequestRef.current) setError('Failed to load conversation')
+      } finally {
+        if (request === conversationRequestRef.current) setIsLoading(false)
+      }
     },
-    [loadMessages, isLoading]
+    [isLoading]
   )
 
   const handleDeleteConversation = useCallback(
@@ -168,6 +165,10 @@ export default function TutorPage() {
       if (reply.content) setMessages((previous) => [...previous, { ...reply, incomplete: true }])
       setStreamingMsg(null)
       setInput(trimmed)
+      if (failure instanceof TutorStreamError && failure.conversationId !== null) {
+        setActiveConversationId(failure.conversationId)
+        void loadConversations()
+      }
     } finally {
       if (stillCurrent()) {
         streamControllerRef.current = null
@@ -189,9 +190,16 @@ export default function TutorPage() {
           </Button>
         </div>
         <div className="tutor-sidebar__list">
-          {conversations.length === 0 && (
+          {listFailed ? (
+            <div className="tutor-sidebar__empty" role="alert">
+              <p>Could not load your conversations.</p>
+              <Button type="button" size="sm" variant="ghost" onClick={() => void loadConversations()}>
+                Retry
+              </Button>
+            </div>
+          ) : conversations.length === 0 ? (
             <p className="tutor-sidebar__empty">No conversations yet</p>
-          )}
+          ) : null}
           {conversations.map((conv) => (
             <div
               key={conv.id}

@@ -1,5 +1,4 @@
 import { BrowserRouter, Routes, Route } from "react-router-dom";
-import { SignIn, SignUp } from "@clerk/react";
 
 import { AuthProvider } from "./auth/AuthContext";
 import AppShell from "./components/layout/AppShell";
@@ -33,24 +32,8 @@ function App() {
             </Route>
           </Route>
           <Route element={<AppShell mode="auth" width="content" />}>
-            <Route path="/login" element={<LoginPage />} />
-            <Route path="/signup" element={<SignupPage />} />
-            <Route
-              path="/signup/sso-callback"
-              element={
-                <SignUp
-                  routing="path"
-                  path="/signup"
-                  fallbackRedirectUrl="/dashboard"
-                />
-              }
-            />
-            <Route
-              path="/login/sso-callback"
-              element={
-                <SignIn routing="path" path="/login" fallbackRedirectUrl="/dashboard" />
-              }
-            />
+            <Route path="/login/*" element={<LoginPage />} />
+            <Route path="/signup/*" element={<SignupPage />} />
           </Route>
           <Route element={<AppShell mode="plain" width="narrow" />}>
             <Route

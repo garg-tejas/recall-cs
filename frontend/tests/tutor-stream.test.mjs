@@ -65,10 +65,10 @@ test('a fallback reply can complete without a persisted conversation', async () 
 })
 
 test('provider error preserves partial callbacks but never returns a completed reply', async () => {
-  const text = event('token', { token: 'Partial' }) + event('error', { detail: 'Provider unavailable' })
+  const text = event('token', { token: 'Partial' }) + event('error', { detail: 'Provider unavailable', conversation_id: 7 })
   const reader = readerFor([new TextEncoder().encode(text)])
   const tokens = []
-  await assert.rejects(readTutorStream(reader, token => tokens.push(token)), /Provider unavailable/)
+  await assert.rejects(readTutorStream(reader, token => tokens.push(token)), { message: 'Provider unavailable', conversationId: 7 })
   assert.deepEqual(tokens, ['Partial'])
   assert.equal(reader.state.cancelled, true)
   assert.equal(reader.state.released, true)

@@ -1,7 +1,7 @@
 import { useMemo } from 'react'
 
 import type { TopicStats } from '../../api/types'
-import { Badge } from '../ui'
+import Badge from '../ui/Badge'
 import ProgressBar from '../ui/ProgressBar'
 
 interface TopicTableProps {

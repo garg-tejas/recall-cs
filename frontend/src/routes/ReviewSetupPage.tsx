@@ -9,7 +9,7 @@ import Button from '../components/ui/Button'
 import Card from '../components/ui/Card'
 import Input from '../components/ui/Input'
 import StateMessage from '../components/ui/StateMessage'
-import type { ReviewSessionScopeState } from './reviewFlow'
+import { clampLimit, type ReviewSessionScopeState } from './reviewFlow'
 import { usePageTitle } from '../hooks/usePageTitle'
 import './review-setup.css'
 
@@ -18,10 +18,6 @@ const SUBJECT_OPTIONS = [
   { key: 'dbms', label: 'DBMS' },
   { key: 'cn', label: 'Computer Networks' },
 ] as const
-
-function clampLimit(value: number) {
-  return Math.max(1, Math.min(100, Math.round(value)))
-}
 
 export default function ReviewSetupPage() {
   usePageTitle('Review Setup')
@@ -50,12 +46,7 @@ export default function ReviewSetupPage() {
       const selectedFromRoute = (routeState?.topics || []).filter((name) =>
         names.includes(name),
       )
-      const nextSelectedTopics =
-        selectedFromRoute.length > 0
-          ? selectedFromRoute
-          : names.length > 0
-            ? names
-            : []
+      const nextSelectedTopics = selectedFromRoute.length > 0 ? selectedFromRoute : names
 
       setAvailableTopics(names)
       setDueTopicNames(dueNames)

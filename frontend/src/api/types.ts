@@ -3,23 +3,8 @@
  */
 
 // Auth types
-export interface SignupRequest {
-  email: string
-  username: string
-  password: string
-}
-
-export interface LoginRequest {
-  email_or_username: string
-  password: string
-}
-
 export interface ClerkLoginRequest {
   session_token: string
-}
-
-export interface RefreshRequest {
-  refresh_token: string
 }
 
 export interface TokenResponse {
@@ -41,6 +26,7 @@ export interface QuizCard {
   canonical_card_id?: number | null
   is_variant?: boolean
   topic: string
+  topic_key?: string | null
   question: string
   difficulty?: string | null
   question_type?: string | null
@@ -90,7 +76,7 @@ export interface QuizSessionAnswerResponse {
   show_source_context?: boolean
   model_score?: number | null
   verdict?: string | null
-  should_remediate?: boolean
+  should_remediate: boolean
   concept_summary?: string | null
   where_you_missed?: string[]
   next_due_at?: string | null
@@ -138,13 +124,6 @@ export interface TutorChatRequest {
   query: string
   conversation_id?: number | null
   subject?: string | null
-}
-
-export interface TutorChatResponse {
-  answer: string
-  citations: CitationOut[]
-  chunks_used: ChunkSummary[]
-  conversation_id: number
 }
 
 export interface ChatMessageOut {

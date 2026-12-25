@@ -63,44 +63,6 @@
   z-index: 1;
 }
 
-.auth-form .ui-field {
-  gap: 0.4rem;
-}
-
-.auth-form .ui-field__label {
-  transition:
-    color var(--motion-fast) var(--ease-standard),
-    transform var(--motion-fast) var(--ease-standard);
-}
-
-.auth-form .ui-field:focus-within .ui-field__label {
-  color: #dcfffa;
-  transform: translateX(1px);
-}
-
-.auth-form .ui-input {
-  background: rgba(10, 22, 38, 0.75);
-  border-color: rgba(126, 157, 181, 0.34);
-}
-
-.auth-form .ui-input:hover:not(:disabled) {
-  border-color: rgba(158, 194, 221, 0.48);
-}
-
-.auth-form .ui-input:focus {
-  border-color: rgba(95, 217, 207, 0.86);
-  box-shadow:
-    0 0 0 1px rgba(95, 217, 207, 0.56),
-    0 0 0 5px rgba(95, 217, 207, 0.16);
-}
-
-.auth-form .ui-input--error:focus {
-  border-color: rgba(255, 127, 139, 0.78);
-  box-shadow:
-    0 0 0 1px rgba(255, 127, 139, 0.52),
-    0 0 0 5px rgba(255, 127, 139, 0.14);
-}
-
 .auth-layout__eyebrow {
   margin: 0;
   width: fit-content;
@@ -198,33 +160,6 @@
   color: #adebff;
 }
 
-.auth-form {
-  display: grid;
-  gap: var(--space-3);
-}
-
-.auth-form__error {
-  margin-top: var(--space-1);
-}
-
-.auth-form__status {
-  margin: 0;
-  padding: 0.52rem 0.72rem;
-  border-radius: var(--radius-sm);
-  border: 1px solid rgba(57, 212, 199, 0.35);
-  background: rgba(18, 72, 78, 0.26);
-  color: #c3f7f2;
-  font-size: 0.82rem;
-  font-family: var(--font-mono);
-}
-
-.auth-form__meta {
-  margin: 0;
-  color: var(--text-muted);
-  font-size: 0.82rem;
-  line-height: 1.5;
-}
-
 /* Clerk component containers */
 .clerk-signin-container,
 .clerk-signup-container {
@@ -288,10 +223,6 @@
   .auth-layout__brand::before,
   .auth-layout__brand::after {
     animation: none;
-  }
-
-  .auth-form button {
-    width: 100%;
   }
 }
 

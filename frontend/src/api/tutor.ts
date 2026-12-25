@@ -10,7 +10,6 @@ import type {
   ConversationListResponse,
   CreateConversationRequest,
   TutorChatRequest,
-  TutorChatResponse,
 } from './types'
 
 export async function getConversations(): Promise<ConversationListResponse> {
@@ -37,13 +36,6 @@ export async function getConversation(id: number): Promise<ConversationDetailOut
 export async function deleteConversation(id: number): Promise<void> {
   await apiRequest<void>(`/api/tutor/conversations/${id}`, {
     method: 'DELETE',
-  })
-}
-
-export async function tutorChat(data: TutorChatRequest): Promise<TutorChatResponse> {
-  return apiRequest<TutorChatResponse>('/api/tutor/chat', {
-    method: 'POST',
-    body: JSON.stringify(data),
   })
 }
 

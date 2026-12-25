@@ -15,7 +15,7 @@
   --shadow-elev-1: none; --shadow-elev-2: none; --shadow-focus: 0 0 0 2px #a4c3ff; --shadow-focus-strong: 0 0 0 3px #a4c3ff;
   --surface-backdrop-blur: none;
   --motion-fast: 140ms; --motion-base: 180ms; --motion-slow: 240ms; --ease-standard: ease; --ease-emphasis: ease;
-  --gradient-canvas: #101720; --gradient-accent: #a4c3ff; --grain-noise: none;
+  --gradient-canvas: #101720; --gradient-accent: #a4c3ff;
   --bg: var(--surface-canvas); --bg-soft: var(--gradient-canvas); --card: var(--surface-1); --card-soft: var(--surface-0); --border-subtle: var(--border-soft);
   --accent: var(--accent-primary); --accent-soft: #a4c3ff22; --accent-strong: var(--accent-primary-strong); --text: var(--text-body); --muted: var(--text-muted); --danger: var(--danger-strong);
   --surface-default: var(--surface-1); --surface-soft: var(--surface-0); --border-default: var(--border-soft);

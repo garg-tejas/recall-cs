@@ -66,7 +66,7 @@ test('when renewal fails the user is signed out', async () => {
   })
   setReauthenticateHandler(async () => null)
   mockFetch(() => json(401, {}))
-  await assert.rejects(apiRequest('/api/x'), /Authentication failed/)
+  await assert.rejects(apiRequest('/api/x'), { message: 'Authentication failed', status_code: 401 })
   assert.equal(signedOut, true)
   assert.equal(tokenManager.getAccessToken(), null)
 })

@@ -9,13 +9,12 @@ import Badge from '../components/ui/Badge'
 import Button from '../components/ui/Button'
 import Card from '../components/ui/Card'
 import StateMessage from '../components/ui/StateMessage'
-import type { ReviewSessionScopeState } from './reviewFlow'
+import { clampLimit, type ReviewSessionScopeState } from './reviewFlow'
 import { usePageTitle } from '../hooks/usePageTitle'
 import './learning-path.css'
 
 type SWOTBucket = 'strength' | 'weakness' | 'opportunity' | 'threat'
 type PathStatus = 'completed' | 'current' | 'upcoming' | 'locked'
-type GraphNodeStatus = 'completed' | 'current' | 'unlocked' | 'locked'
 
 interface PathStageNode {
   node: LearningPathNode
@@ -31,10 +30,6 @@ interface SubjectSWOTSummary {
 
 // Mastery score (0-100) at which a path topic counts as done.
 const MASTERED_AT = 80
-
-function clampLimit(value: number): number {
-  return Math.max(1, Math.min(100, Math.round(value)))
-}
 
 function normalizeBucket(value: string): SWOTBucket {
   const normalized = value.trim().toLowerCase()
@@ -59,24 +54,19 @@ interface PathGraphProps {
   onSelectNode: (stage: PathStageNode) => void
 }
 
-function toGraphStatus(status: PathStatus): GraphNodeStatus {
-  if (status === 'upcoming') return 'unlocked'
-  return status
-}
-
 function graphStatusTone(
-  status: GraphNodeStatus,
+  status: PathStatus,
 ): 'neutral' | 'info' | 'success' | 'warning' {
   if (status === 'completed') return 'success'
   if (status === 'current') return 'info'
-  if (status === 'unlocked') return 'warning'
+  if (status === 'upcoming') return 'warning'
   return 'neutral'
 }
 
-function graphStatusLabel(status: GraphNodeStatus): string {
+function graphStatusLabel(status: PathStatus): string {
   if (status === 'completed') return 'completed'
   if (status === 'current') return 'current'
-  if (status === 'unlocked') return 'ready'
+  if (status === 'upcoming') return 'ready'
   return 'locked'
 }
 
@@ -90,18 +80,6 @@ function swotTone(bucket: SWOTBucket): 'neutral' | 'info' | 'success' | 'warning
 function toTopicLabel(topicKey: string): string {
   const tail = topicKey.split(':').pop() || topicKey
   return tail.replace(/[-_]/g, ' ')
-}
-
-function uniqueTopicKeys(topicKeys: string[]): string[] {
-  const seen = new Set<string>()
-  const ordered: string[] = []
-  for (const topicKey of topicKeys) {
-    const normalized = topicKey.trim().toLowerCase()
-    if (!normalized || seen.has(normalized)) continue
-    seen.add(normalized)
-    ordered.push(normalized)
-  }
-  return ordered
 }
 
 function PathGraph({
@@ -124,12 +102,12 @@ function PathGraph({
     const paths = points.slice(1).map((point, index) => {
       const previousPoint = points[index]
       const midY = (previousPoint.y + point.y) / 2
-      const targetStatus = toGraphStatus(point.stage.status)
+      const targetStatus = point.stage.status
       let tone: 'locked' | 'progress' | 'complete' = 'progress'
       if (targetStatus === 'locked') {
         tone = 'locked'
       } else if (
-        toGraphStatus(previousPoint.stage.status) === 'completed' &&
+        previousPoint.stage.status === 'completed' &&
         targetStatus === 'completed'
       ) {
         tone = 'complete'
@@ -186,7 +164,7 @@ function PathGraph({
 
       <ol className="learning-path__graph-list">
         {stageNodes.map((stage) => {
-          const graphStatus = toGraphStatus(stage.status)
+          const graphStatus = stage.status
           const lane = stage.index % 2 === 0 ? 'left' : 'right'
           const isLocked = graphStatus === 'locked'
           const isActionable = !isLocked
@@ -350,7 +328,6 @@ export default function LearningPathPage() {
   }, [pathNodes])
 
   const stageNodes = useMemo<PathStageNode[]>(() => {
-    if (pathNodes.length === 0) return []
     return pathNodes.map((node, index) => {
       const prerequisites = node.prerequisite_topic_keys || []
       const unresolvedPrerequisiteKeys = prerequisites.filter(
@@ -388,34 +365,18 @@ export default function LearningPathPage() {
     const bySubject = new Map<string, SubjectSWOTSummary>()
     for (const node of pathNodes) {
       const subjectKey = node.subject.toUpperCase()
-      if (!bySubject.has(subjectKey)) {
-        bySubject.set(subjectKey, {
-          subject: subjectKey,
-          buckets: emptyBuckets(),
-        })
+      let summary = bySubject.get(subjectKey)
+      if (!summary) {
+        summary = { subject: subjectKey, buckets: emptyBuckets() }
+        bySubject.set(subjectKey, summary)
       }
-      const summary = bySubject.get(subjectKey)
-      if (!summary) continue
-      const bucket = normalizeBucket(node.swot_bucket)
-      summary.buckets[bucket].push(node)
+      summary.buckets[normalizeBucket(node.swot_bucket)].push(node)
     }
-    return Array.from(bySubject.values()).map((summary) => ({
-      ...summary,
-      buckets: {
-        strength: [...summary.buckets.strength].sort(
-          (left, right) => right.priority_score - left.priority_score,
-        ),
-        weakness: [...summary.buckets.weakness].sort(
-          (left, right) => right.priority_score - left.priority_score,
-        ),
-        opportunity: [...summary.buckets.opportunity].sort(
-          (left, right) => right.priority_score - left.priority_score,
-        ),
-        threat: [...summary.buckets.threat].sort(
-          (left, right) => right.priority_score - left.priority_score,
-        ),
-      },
-    }))
+    const summaries = [...bySubject.values()]
+    for (const bucket of summaries.flatMap((summary) => Object.values(summary.buckets))) {
+      bucket.sort((left, right) => right.priority_score - left.priority_score)
+    }
+    return summaries
   }, [pathNodes])
 
   const priorityQueue = useMemo(
@@ -423,49 +384,21 @@ export default function LearningPathPage() {
     [pathNodes],
   )
 
-  const orderedPathTopicKeys = useMemo(
-    () => uniqueTopicKeys(pathNodes.map((node) => node.topic_key)),
-    [pathNodes],
-  )
-
-  // Derive subject names from path nodes for the topics filter.
-  // topics should be subject names (e.g. "cn") not topic_keys (e.g. "cn:core")
-  // because the backend matches topics against Topic.name.
-  const subjectsFromPath = useMemo(
-    () => [...new Set(pathNodes.map((node) => node.subject).filter(Boolean))],
-    [pathNodes],
-  )
-
+  // `topics` stays the selected scope, so due cards that are not on the path are served too.
   const reviewScopeFromPath = useMemo<ReviewSessionScopeState>(
-    () => ({
-      ...nextScopeState,
-      topics: subjectsFromPath.length > 0 ? subjectsFromPath : nextScopeState.topics ?? null,
-      pathTopicsOrdered: orderedPathTopicKeys.length > 0 ? orderedPathTopicKeys : null,
-      preferredTopic: null,
-      source: 'learning-path',
-    }),
-    [nextScopeState, orderedPathTopicKeys, subjectsFromPath],
+    () => ({ ...nextScopeState, pathTopicsOrdered: pathNodes.map((node) => node.topic_key) }),
+    [nextScopeState, pathNodes],
   )
 
   const launchNodeReview = useCallback(
     (stage: PathStageNode) => {
-      if (stage.status === 'locked') return
-      const preferredTopic = stage.node.topic_key.trim().toLowerCase()
-      const orderedTopics =
-        preferredTopic.length > 0
-          ? [preferredTopic, ...orderedPathTopicKeys.filter((topicKey) => topicKey !== preferredTopic)]
-          : orderedPathTopicKeys
-
+      const first = stage.node.topic_key
+      const rest = pathNodes.map((node) => node.topic_key).filter((topicKey) => topicKey !== first)
       navigate('/review', {
-        state: {
-          ...reviewScopeFromPath,
-          topics: reviewScopeFromPath.topics,
-          pathTopicsOrdered: orderedTopics.length > 0 ? orderedTopics : null,
-          preferredTopic: preferredTopic || null,
-        },
+        state: { ...nextScopeState, pathTopicsOrdered: [first, ...rest] } satisfies ReviewSessionScopeState,
       })
     },
-    [navigate, orderedPathTopicKeys, reviewScopeFromPath],
+    [navigate, nextScopeState, pathNodes],
   )
 
   return (

@@ -91,14 +91,21 @@ function completionMetadata(value: unknown): Omit<TutorStreamCompletion, 'conten
   return { citations, chunks, conversationId }
 }
 
-function eventError(data: string): Error {
+/** A failed reply. The conversation may already exist on the server, holding the question. */
+export class TutorStreamError extends Error {
+  conversationId: number | null = null
+}
+
+function eventError(data: string): TutorStreamError {
   try {
     const payload: unknown = JSON.parse(data)
-    if (isRecord(payload) && typeof payload.detail === 'string') return new Error(payload.detail)
-    if (isRecord(payload) && typeof payload.message === 'string') return new Error(payload.message)
-    if (typeof payload === 'string') return new Error(payload)
-  } catch { /* Legacy plaintext errors remain readable. */ }
-  return new Error(data || 'Tutor generation failed')
+    if (isRecord(payload) && typeof payload.detail === 'string') {
+      const error = new TutorStreamError(payload.detail)
+      if (typeof payload.conversation_id === 'number') error.conversationId = payload.conversation_id
+      return error
+    }
+  } catch { /* A proxy may send plain text. */ }
+  return new TutorStreamError(data || 'Tutor generation failed')
 }
 
 /** Reads one reply. Only a validated done event makes it a completed answer. */

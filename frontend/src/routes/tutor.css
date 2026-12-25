@@ -87,8 +87,15 @@
   transition: opacity 0.15s;
 }
 
-.tutor-sidebar__item:hover .tutor-sidebar__delete {
+.tutor-sidebar__item:hover .tutor-sidebar__delete,
+.tutor-sidebar__delete:focus-visible {
   opacity: 1;
+}
+
+@media (hover: none) {
+  .tutor-sidebar__delete {
+    opacity: 1;
+  }
 }
 
 .tutor-header {

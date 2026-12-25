@@ -311,7 +311,7 @@ The path contains only topics on the prerequisite graph. Cards that could not be
 - **No cards seeded** — If `scripts.seed_cards --apply` was never run, `getTopics()` returns `[]`, the dashboard shows "No topics available", and the user cannot start.
 - **Topic dependency graph not synced** — If `sync_topic_dependency_graph` was never run, `topic_taxonomy_nodes` and `topic_prerequisites` are empty. The path planner still uses mastery and SWOT, which are created by `refresh_user_swot` during the first `getStats()` or session start, so path nodes are built. Cards are still returned.
 - **Empty path** — When `path_nodes` is empty, the Learning Path page shows "No path nodes available" and "Start anyway". That sends the user to Review with `topics` in state; the backend loads cards with no path ordering.
-- **Direct `/review` without state** — If the user opens `/review` with no route state (e.g. bookmark, back), `orderedTopics` is empty and the request has `topics: undefined`. The backend then loads all cards with no topic filter, so cards are still returned.
+- **Direct `/review` without state** — If the user opens `/review` with no route state (e.g. bookmark, back), the request has no `topics`. The backend then loads all cards with no topic filter, so cards are still returned.
 
 **Summary:** New users get cards as long as the DB has been seeded. The main blocker is an empty DB (no seed). Ensure `seed_cards --apply` has been run before testing with a new user.
 

@@ -17,7 +17,6 @@
 .reading-sheet .ui-btn--primary:hover:not(:disabled) { background: #284b3e; }
 .reading-sheet .ui-btn--secondary { color: #385544; background: #e1e7db; border-color: #b8c6b2; }
 .reading-sheet .ui-btn--ghost { color: #42534b; background: transparent; border-color: #bfc3b6; }
-.reading-sheet .ui-btn--danger { color: #9b3a32; background: #f5e2da; border-color: #d5aaa0; }
 .reading-sheet .ui-btn__spinner { border-color: #ffffff66; border-top-color: #fff; }
 .reading-sheet .ui-input { background: #fffef9; color: #2c3c34; border-color: #babeb1; backdrop-filter: none; }
 .reading-sheet .ui-badge { font-size: 9px; letter-spacing: .03em; border-radius: 3px; min-height: 22px; }
