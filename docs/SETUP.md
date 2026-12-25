@@ -245,3 +245,18 @@ All quiz endpoints require a Bearer token from the auth routes.
 - `GET /api/quiz/stats` - per-topic stats (total, learned, due today, overdue)
 
 These flows together give you a live, seeded skill-decay tracker on top of the RAG system.
+
+### 12. Run the backend tests
+
+```bash
+uv run pytest -q tests
+```
+
+The suite never uses `DATABASE_URL`. Tests that need Postgres are skipped unless `TEST_DATABASE_URL` names a separate, migrated database:
+
+```bash
+docker exec csrag-postgres createdb -U csrag cs_rag_test
+export TEST_DATABASE_URL=postgresql+asyncpg://csrag:csrag@localhost:5432/cs_rag_test
+DATABASE_URL="$TEST_DATABASE_URL" uv run alembic upgrade head
+uv run pytest -q tests
+```

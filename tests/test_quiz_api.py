@@ -2,7 +2,7 @@
 Integration tests for quiz-related FastAPI endpoints.
 
 These tests assume:
-- The database is reachable (as configured in DATABASE_URL).
+- The database in TEST_DATABASE_URL is reachable (needs_db tests are skipped otherwise).
 - Core tables have been created via Alembic.
 They do not depend on any pre-seeded Card/Topic data; they focus on
 auth wiring, status codes, and basic response shapes.
@@ -37,8 +37,11 @@ def _signup_and_get_token(client: TestClient) -> str:
 
 @pytest.fixture(scope="module")
 def client() -> TestClient:
-    with TestClient(app) as test_client:
-        yield test_client
+    # These tests need no index, and building one would embed the whole corpus.
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr("src.api.main.build_agent_and_chunks", lambda: (None, None, {}, 0))
+        with TestClient(app) as test_client:
+            yield test_client
 
 
 def test_quiz_endpoints_require_auth(client: TestClient):
