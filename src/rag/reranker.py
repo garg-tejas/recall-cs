@@ -41,7 +41,6 @@ class CrossEncoderReranker:
     alpha: float = 0.5
 
     def __post_init__(self) -> None:
-        """Initialize the cross-encoder model."""
         self._model = CrossEncoder(self.model_name)
 
     def rerank(
@@ -49,16 +48,7 @@ class CrossEncoderReranker:
         query: str,
         candidates: Iterable[Tuple[ChunkRecord, float]],
     ) -> List[Tuple[ChunkRecord, float]]:
-        """
-        Re-rank candidates using cross-encoder.
-
-        Args:
-            query: User query
-            candidates: List of (chunk, score) pairs to re-rank
-
-        Returns:
-            Re-ranked list sorted by combined score.
-        """
+        """Candidates re-scored by the cross-encoder, best first."""
         pairs: List[Tuple[ChunkRecord, float]] = list(candidates)
         if not pairs:
             return []

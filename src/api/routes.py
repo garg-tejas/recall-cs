@@ -26,7 +26,6 @@ from src.orchestrator import ConversationMemory
 from .models import (
     ChatRequest,
     ChatResponse,
-    ChunkSummary,
     CitationOut,
     HealthResponse,
     SearchHit,
@@ -80,12 +79,13 @@ def _get_sessions(request: Request) -> dict[tuple[int, str], ConversationMemory]
     return sessions
 
 
-def _touch_session(request: Request, key: tuple[int, str]) -> None:
-    last_seen = getattr(request.app.state, "session_last_seen", None)
-    if last_seen is None:
-        request.app.state.session_last_seen = {}
-        last_seen = request.app.state.session_last_seen
-    last_seen[key] = time.time()
+def _get_memory(
+    request: Request, sessions: dict, user_id: int, conversation_id: str | None
+) -> ConversationMemory:
+    """The caller's memory for this conversation, created on first use and marked as seen."""
+    key = (user_id, conversation_id or "default")
+    request.app.state.session_last_seen[key] = time.time()
+    return sessions.setdefault(key, ConversationMemory(max_turns=10))
 
 
 @router.get("/health", response_model=HealthResponse)
@@ -135,13 +135,7 @@ async def _stream_chat(
     sessions: dict,
     user_id: int,
 ):
-    conversation_id = body.conversation_id or "default"
-    key = (user_id, conversation_id)
-    memory = sessions.get(key)
-    if memory is None:
-        memory = ConversationMemory(max_turns=10)
-        sessions[key] = memory
-    _touch_session(request, key)
+    memory = _get_memory(request, sessions, user_id, body.conversation_id)
     history = memory.get_history()
     try:
         retrieval = await asyncio.to_thread(agent.retrieve, body.query, history)
@@ -153,7 +147,7 @@ async def _stream_chat(
     if fallback is not None:
         yield sse_event("token", {"token": fallback.answer})
         yield sse_event("done", {"citations": [], "chunks_used": []})
-        memory.add_turn(body.query, fallback.answer, fallback.sources_used)
+        memory.add_turn(body.query, fallback.answer)
         return
 
     parts: list[str] = []
@@ -177,14 +171,13 @@ async def _stream_chat(
         yield sse_event("error", {"detail": "No answer was generated."})
         return
     citations = extract_citations(full_text, results)
-    sources_used = [r.chunk.id for r in results]
-    chunks_used = chunk_summaries(sources_used, chunks_by_id)
+    chunks_used = chunk_summaries([r.chunk.id for r in results], chunks_by_id)
     citations_out = [
         {"index": c.index, "chunk_id": c.chunk_id, "snippet": c.snippet}
         for c in citations
     ]
     yield sse_event("done", {"citations": citations_out, "chunks_used": chunks_used})
-    memory.add_turn(body.query, full_text, sources_used)
+    memory.add_turn(body.query, full_text)
 
 
 @router.post("/chat", response_model=ChatResponse)
@@ -204,20 +197,14 @@ async def chat(
             },
         )
     sessions = _get_sessions(request)
-    conversation_id = body.conversation_id or "default"
-    key = (current_user.id, conversation_id)
-    memory = sessions.get(key)
-    if memory is None:
-        memory = ConversationMemory(max_turns=10)
-        sessions[key] = memory
-    _touch_session(request, key)
+    memory = _get_memory(request, sessions, current_user.id, body.conversation_id)
     history = memory.get_history()
     try:
         resp = await asyncio.wait_for(
             asyncio.to_thread(agent.answer, body.query, history),
             timeout=45.0,
         )
-    except asyncio.TimeoutError:
+    except TimeoutError:
         return JSONResponse(
             status_code=504, content={"detail": "LLM request timed out"}
         )
@@ -226,22 +213,7 @@ async def chat(
         return JSONResponse(
             status_code=502, content={"detail": "The service is unavailable."}
         )
-    memory.add_turn(body.query, resp.answer, resp.sources_used)
-    chunks_used = []
-    for cid in resp.sources_used:
-        chunk = chunks_by_id.get(cid)
-        if chunk:
-            chunks_used.append(
-                ChunkSummary(
-                    id=chunk.id,
-                    header_path=chunk.header_path,
-                    snippet=(chunk.text[:300] + "…")
-                    if len(chunk.text) > 300
-                    else chunk.text,
-                )
-            )
-        else:
-            chunks_used.append(ChunkSummary(id=cid, header_path="", snippet=""))
+    memory.add_turn(body.query, resp.answer)
     citations = [
         CitationOut(index=c.index, chunk_id=c.chunk_id, snippet=c.snippet)
         for c in resp.citations
@@ -249,8 +221,7 @@ async def chat(
     return ChatResponse(
         answer=resp.answer,
         citations=citations,
-        chunks_used=chunks_used,
-        confidence=0.0,
+        chunks_used=chunk_summaries(resp.sources_used, chunks_by_id),
     )
 
 

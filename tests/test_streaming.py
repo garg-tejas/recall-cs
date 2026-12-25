@@ -12,11 +12,6 @@ from src.llm import LLMError
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
-
 async def test_tokens_arrive_before_generation_finishes() -> None:
     release = threading.Event()
 

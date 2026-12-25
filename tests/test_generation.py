@@ -13,7 +13,6 @@ from src.rag import ChunkRecord, RetrievalResult
 
 @pytest.fixture
 def sample_results() -> list[RetrievalResult]:
-    """Retrieval results for testing context and citations."""
     chunks = [
         ChunkRecord(
             id="chunk_001",
@@ -39,7 +38,6 @@ def sample_results() -> list[RetrievalResult]:
 
 
 def test_build_context_has_citation_markers(sample_results: list[RetrievalResult]):
-    """Context string contains [1], [2] and chunk headers."""
     ctx = build_context(sample_results, max_tokens=500)
     assert "[1]" in ctx
     assert "[2]" in ctx
@@ -50,15 +48,18 @@ def test_build_context_has_citation_markers(sample_results: list[RetrievalResult
 
 
 def test_build_context_empty_returns_empty():
-    """Empty results yield empty context."""
     assert build_context([]) == ""
 
 
-def test_build_context_respects_max_tokens(sample_results: list[RetrievalResult]):
-    """Context is truncated when over token budget."""
-    small = build_context(sample_results, max_tokens=50)
-    full = build_context(sample_results, max_tokens=2000)
-    assert len(small) <= len(full)
+def test_build_context_respects_max_tokens():
+    chunks = [
+        ChunkRecord(id=str(i), book_id="b", header_path="H", chunk_type="section", key_terms=[], text="word " * 400)
+        for i in range(4)
+    ]
+    results = [RetrievalResult(chunk=c, score=1.0, source="hybrid") for c in chunks]
+    ctx = build_context(results, max_tokens=800)
+    assert "[1]" in ctx and "[2]" in ctx and "[3]" not in ctx
+    assert len(ctx) // 4 <= 800
 
 
 def test_best_passages_sit_at_both_ends():
@@ -67,7 +68,6 @@ def test_best_passages_sit_at_both_ends():
 
 
 def test_extract_citations_parses_and_maps(sample_results: list[RetrievalResult]):
-    """Extract [1] [2] from text and map to chunk IDs."""
     answer = "Deadlock is when processes wait [1]. The scheduler runs next [2]."
     citations = extract_citations(answer, sample_results)
     assert len(citations) == 2
@@ -77,12 +77,10 @@ def test_extract_citations_parses_and_maps(sample_results: list[RetrievalResult]
 
 
 def test_extract_citations_empty_answer(sample_results: list[RetrievalResult]):
-    """No citations in answer yields empty list."""
     assert extract_citations("No refs here.", sample_results) == []
 
 
 def test_extract_citations_out_of_range_ignored(sample_results: list[RetrievalResult]):
-    """[99] is ignored when only 2 results."""
     answer = "See [1] and [99]."
     citations = extract_citations(answer, sample_results)
     assert len(citations) == 1

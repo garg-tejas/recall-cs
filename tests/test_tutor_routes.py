@@ -20,11 +20,6 @@ pytestmark = pytest.mark.anyio
 
 
 @pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
-
-@pytest.fixture
 async def env():
     engine = create_async_engine("sqlite+aiosqlite:///:memory:")
     tables = [m.__table__ for m in (User, Conversation, ChatMessage)]

@@ -60,7 +60,6 @@ class HybridSearcher:
         use_context_expansion: bool = False,
         use_hyde: bool | None = None,
     ) -> "HybridSearcher":
-        """Create a HybridSearcher from chunks."""
         if config is None:
             config = RAGConfig()
         else:
@@ -110,11 +109,6 @@ class HybridSearcher:
         intent=None,
         subject: str | None = None,
     ) -> List[RetrievalResult]:
-        """
-        Search for top-k chunks matching the query.
-
-        Implements the Retriever protocol.
-        """
         if top_k is None:
             top_k = self.config.top_k
 
@@ -158,8 +152,6 @@ class HybridSearcher:
 
         scored: List[Tuple[ChunkRecord, float]] = []
         for cid, score in merged:
-            if cid not in id_to_chunk:
-                continue
             ch = id_to_chunk[cid]
 
             if ch.chunk_type in ("exercise", "references", "bibliography", "citations"):
@@ -216,7 +208,7 @@ class HybridSearcher:
     def search_raw(
         self, query: str, top_k: int = 5, *, intent=None
     ) -> List[Tuple[ChunkRecord, float]]:
-        """Search and return raw (chunk, score) tuples for backward compatibility."""
+        """Search and return raw (chunk, score) tuples."""
         results = self.search(query, top_k=top_k, intent=intent)
         return [(r.chunk, r.score) for r in results]
 

@@ -10,17 +10,14 @@ from httpx import ASGITransport, AsyncClient
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from src.api.main import app
+from src.api.quiz_routes import _to_path_nodes
 from src.auth.dependencies import get_current_active_user
 from src.db.models import Card, ReviewState, Topic, User
 from src.db.session import get_db
+from src.skills.path_planner import PathNode
 from src.skills.session_service import QuizSessionState
 
 pytestmark = pytest.mark.anyio
-
-
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
 
 
 @pytest.fixture
@@ -90,14 +87,15 @@ async def test_concurrent_submits_record_only_one_answer(env) -> None:
 
     class _Grade:
         score_0_5, verdict = 4, "correct"
+        should_remediate, concept_summary = False, ""
+        where_you_missed: list[str] = []
 
     class _State:
         due_at, interval_days = None, 1
 
     class _Outcome:
         answer, explanation, source_chunk_id = "A", None, None
-        grade, should_remediate, concept_summary = _Grade(), False, ""
-        where_you_missed: list[str] = []
+        grade = _Grade()
         updated_state, next_card = _State(), None
 
     state = QuizSessionState(session_id="s1", user_id=1, card_ids=[1], cards_by_id={},
@@ -113,3 +111,12 @@ async def test_concurrent_submits_record_only_one_answer(env) -> None:
 
     assert sorted([first.status_code, second.status_code]) == [200, 400]
     assert calls == [0]
+
+
+async def test_path_nodes_reach_the_response_with_their_prerequisites() -> None:
+    node = PathNode(
+        subject="os", topic_key="os:b", display_name="B", mastery_score=10.0,
+        swot_bucket="threat", priority_score=112.0, prerequisite_topic_keys=["os:a"],
+    )
+    [out] = _to_path_nodes([node])
+    assert out.model_dump() == vars(node)

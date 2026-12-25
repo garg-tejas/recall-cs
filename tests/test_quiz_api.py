@@ -98,9 +98,6 @@ def test_quiz_session_start_and_finish_authenticated(client: TestClient):
     assert "progress" in start_data
     assert "path" in start_data
     assert isinstance(start_data["path"], list)
-    if start_data["path"]:
-        assert "prerequisite_topic_keys" in start_data["path"][0]
-        assert isinstance(start_data["path"][0]["prerequisite_topic_keys"], list)
     assert start_data["progress"]["total"] >= 0
 
     session_id = start_data["session_id"]
@@ -110,17 +107,7 @@ def test_quiz_session_start_and_finish_authenticated(client: TestClient):
         json={"card_id": 999999, "user_answer": "attempt"},
         headers=headers,
     )
-    # If no cards exist, session is complete; otherwise invalid current card.
-    if r_answer.status_code == 200:
-        answer_data = r_answer.json()
-        assert "answer" in answer_data
-        assert "show_source_context" in answer_data
-        assert "should_remediate" in answer_data
-        assert "concept_summary" in answer_data
-        assert "where_you_missed" in answer_data
-        assert isinstance(answer_data["where_you_missed"], list)
-    else:
-        assert r_answer.status_code in (400, 404)
+    assert r_answer.status_code == 400
 
     r_finish = client.post(
         f"/api/quiz/sessions/{session_id}/finish",

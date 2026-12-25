@@ -39,12 +39,8 @@ async def get_current_user(
     if payload.get("type") != "access":
         raise credentials_exception
 
-    subject = payload.get("sub")
-    if subject is None:
-        raise credentials_exception
-
     try:
-        user_id = int(subject)
+        user_id = int(payload.get("sub"))
     except (TypeError, ValueError):
         raise credentials_exception
 
@@ -62,13 +58,5 @@ async def get_current_user(
 async def get_current_active_user(
     current_user: Annotated[User, Depends(get_current_user)],
 ) -> User:
-    """
-    Placeholder for additional \"active\" checks if needed later.
-    """
-    if not current_user.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="Inactive user",
-        )
+    """The signed-in user. get_current_user already rejects inactive accounts."""
     return current_user
-

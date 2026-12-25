@@ -6,21 +6,23 @@ Citations are populated separately by citation extraction (see citations.py).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Iterator, List, Optional
+from typing import Iterator, List
 
 from .citations import Citation, extract_citations
-from .config import GenerationConfig
 from .context_builder import build_context
 from .prompts import ANSWER_PROMPT
 from src.llm.client import LLMClient
 from src.rag.retriever import RetrievalResult
+
+MAX_TOKENS = 1024
+TEMPERATURE = 0.3
+CONTEXT_MAX_TOKENS = 2000
 
 
 @dataclass
 class GeneratedAnswer:
     answer: str
     citations: List[Citation]
-    confidence: float = 0.0
 
 
 class AnswerGenerator:
@@ -33,38 +35,33 @@ class AnswerGenerator:
         self,
         query: str,
         results: List[RetrievalResult],
-        config: Optional[GenerationConfig] = None,
     ) -> GeneratedAnswer:
         """Build context from results, call LLM, return answer. Raises LLMError on failure."""
-        config = config or GenerationConfig()
-        context = build_context(results, max_tokens=config.context_max_tokens)
+        context = build_context(results, max_tokens=CONTEXT_MAX_TOKENS)
         prompt = ANSWER_PROMPT.format(context=context, query=query)
         answer_str = self.client.complete(
             prompt,
-            max_tokens=config.max_tokens,
-            temperature=config.temperature,
+            max_tokens=MAX_TOKENS,
+            temperature=TEMPERATURE,
         )
         citations = extract_citations(answer_str, results)
         return GeneratedAnswer(
             answer=answer_str,
             citations=citations,
-            confidence=0.0,
         )
 
     def generate_stream(
         self,
         query: str,
         results: List[RetrievalResult],
-        config: Optional[GenerationConfig] = None,
     ) -> Iterator[str]:
         """Yield token chunks from the LLM. Caller accumulates and runs extract_citations when done."""
-        config = config or GenerationConfig()
-        context = build_context(results, max_tokens=config.context_max_tokens)
+        context = build_context(results, max_tokens=CONTEXT_MAX_TOKENS)
         prompt = ANSWER_PROMPT.format(context=context, query=query)
         for chunk in self.client.stream(
             prompt,
-            max_tokens=config.max_tokens,
-            temperature=config.temperature,
+            max_tokens=MAX_TOKENS,
+            temperature=TEMPERATURE,
         ):
             if chunk:
                 yield chunk

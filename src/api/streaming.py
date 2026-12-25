@@ -68,12 +68,9 @@ async def stream_tokens(
     deadline = loop.time() + timeout
     try:
         while True:
-            try:
-                kind, value = await asyncio.wait_for(
-                    queue.get(), timeout=max(0.0, deadline - loop.time())
-                )
-            except asyncio.TimeoutError:
-                raise TimeoutError("LLM stream timed out") from None
+            kind, value = await asyncio.wait_for(
+                queue.get(), timeout=max(0.0, deadline - loop.time())
+            )
             if kind == "token":
                 yield value
             elif kind == "error":

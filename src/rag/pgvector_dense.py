@@ -178,7 +178,6 @@ class PgVectorDenseIndex:
                     "DELETE FROM document_chunks WHERE id <> ALL(%s)", (list(chunk_by_id),)
                 )
                 cur.execute("ANALYZE document_chunks")
-            conn.commit()
 
     def search(
         self, query: str, top_k: int = 5, *, subject: str | None = None

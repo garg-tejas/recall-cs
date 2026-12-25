@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import List, Optional
+from typing import Optional
 
 from sqlalchemy import (
     Boolean,
@@ -52,9 +52,6 @@ class User(Base):
     )
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
 
-    review_states: Mapped[List["ReviewState"]] = relationship(back_populates="user")
-    review_attempts: Mapped[List["ReviewAttempt"]] = relationship(back_populates="user")
-
 
 class Topic(Base):
     __tablename__ = "topics"
@@ -65,8 +62,6 @@ class Topic(Base):
         String(32), unique=True, nullable=False, index=True
     )
     description: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
-
-    cards: Mapped[List["Card"]] = relationship(back_populates="topic")
 
 
 class Card(Base):
@@ -110,25 +105,7 @@ class Card(Base):
         nullable=False,
     )
 
-    topic: Mapped["Topic"] = relationship(back_populates="cards")
-    review_states: Mapped[List["ReviewState"]] = relationship(back_populates="card")
-    review_attempts: Mapped[List["ReviewAttempt"]] = relationship(
-        back_populates="card",
-        foreign_keys="ReviewAttempt.card_id",
-    )
-    served_review_attempts: Mapped[List["ReviewAttempt"]] = relationship(
-        back_populates="served_card",
-        foreign_keys="ReviewAttempt.served_card_id",
-    )
-    variant_of: Mapped[Optional["Card"]] = relationship(
-        "Card",
-        remote_side=[id],
-        back_populates="variants",
-    )
-    variants: Mapped[List["Card"]] = relationship(
-        "Card",
-        back_populates="variant_of",
-    )
+    topic: Mapped["Topic"] = relationship()
 
 
 class ReviewState(Base):
@@ -157,9 +134,6 @@ class ReviewState(Base):
     )
     lapses: Mapped[int] = mapped_column(Integer, default=0, nullable=False)
 
-    user: Mapped["User"] = relationship(back_populates="review_states")
-    card: Mapped["Card"] = relationship(back_populates="review_states")
-
 
 class ReviewAttempt(Base):
     __tablename__ = "review_attempts"
@@ -184,16 +158,6 @@ class ReviewAttempt(Base):
     )
     quality: Mapped[int] = mapped_column(Integer, nullable=False)  # 0-5
     response_time_ms: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-
-    user: Mapped["User"] = relationship(back_populates="review_attempts")
-    card: Mapped["Card"] = relationship(
-        back_populates="review_attempts",
-        foreign_keys=[card_id],
-    )
-    served_card: Mapped[Optional["Card"]] = relationship(
-        back_populates="served_review_attempts",
-        foreign_keys=[served_card_id],
-    )
 
 
 class TopicTaxonomyNode(Base):
@@ -349,7 +313,6 @@ class DocumentChunk(Base):
     embedding_vector: Mapped[Optional[list[float]]] = mapped_column(Vector(384), nullable=True)
     embedding_model: Mapped[Optional[str]] = mapped_column(String(128), nullable=True, index=True)
     embedding_content_hash: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
-    embedding_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
     created_at: Mapped[dt.datetime] = mapped_column(
         DateTime(timezone=True),
         default=lambda: dt.datetime.now(dt.timezone.utc),
@@ -383,7 +346,6 @@ class Conversation(Base):
 
     messages: Mapped[list["ChatMessage"]] = relationship(
         "ChatMessage",
-        back_populates="conversation",
         cascade="all, delete-orphan",
         order_by="ChatMessage.created_at",
     )
@@ -406,8 +368,4 @@ class ChatMessage(Base):
         DateTime(timezone=True),
         default=lambda: dt.datetime.now(dt.timezone.utc),
         nullable=False,
-    )
-
-    conversation: Mapped["Conversation"] = relationship(
-        "Conversation", back_populates="messages"
     )

@@ -28,8 +28,6 @@ def _reorder_lost_in_middle(
     Each item is ``(citation_index, formatted_segment)``.
     Input is assumed to be in descending relevance order.
     """
-    if len(items) <= 2:
-        return items
     return items[::2] + items[1::2][::-1]
 
 
@@ -45,18 +43,8 @@ def build_context(
 
     Chunks are reordered using the lost-in-the-middle strategy so that the
     most relevant chunks appear at the start and end of the context window.
-
-    Args:
-        results: Retrieval results in descending relevance order.
-        max_tokens: Approximate token budget; chunks are truncated or dropped to fit.
-
-    Returns:
-        Single string like "[1] Chapter 1 > X: content... [3] Chapter 3 > Z: content..."
+    `max_tokens` is an approximate budget; chunks are truncated or dropped to fit.
     """
-    if not results:
-        return ""
-
-    # Phase 1: Select chunks that fit within token budget.
     # Each entry is (citation_index, formatted_segment_string).
     selected: List[Tuple[int, str]] = []
     used = 0
@@ -78,8 +66,4 @@ def build_context(
         selected.append((i, segment))
         used += seg_tokens
 
-    # Phase 2: Reorder for lost-in-the-middle mitigation.
-    reordered = _reorder_lost_in_middle(selected)
-
-    # Phase 3: Build final context string.
-    return "\n\n".join(seg for _, seg in reordered)
+    return "\n\n".join(seg for _, seg in _reorder_lost_in_middle(selected))

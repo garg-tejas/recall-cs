@@ -7,11 +7,6 @@ from src.skills.path_planner import LearningPathPlanner, PathNode
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
-
 def _node(
     *,
     subject: str,

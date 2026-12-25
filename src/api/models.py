@@ -38,7 +38,6 @@ class ChatResponse(BaseModel):
     answer: str
     citations: List[CitationOut] = Field(default_factory=list)
     chunks_used: List[ChunkSummary] = Field(default_factory=list)
-    confidence: float = 0.0
 
 
 class SearchRequest(BaseModel):

@@ -54,6 +54,11 @@ def _isolated_embedding_cache(monkeypatch, tmp_path):
     monkeypatch.setattr("src.rag.dense.EMBEDDING_CACHE_PATH", tmp_path / "embeddings.npz")
 
 
+@pytest.fixture
+def anyio_backend() -> str:
+    return "asyncio"
+
+
 def pytest_configure(config: pytest.Config) -> None:
     import src.config  # noqa: F401  (loads .env now, so it cannot undo the isolation later)
 

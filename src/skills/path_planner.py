@@ -38,9 +38,6 @@ class LearningPathPlanner:
         nodes: Dict[Tuple[str, str], PathNode],
         prerequisites: Iterable[Tuple[Tuple[str, str], Tuple[str, str]]],
     ) -> List[PathNode]:
-        if not nodes:
-            return []
-
         outgoing: Dict[Tuple[str, str], set[Tuple[str, str]]] = {k: set() for k in nodes.keys()}
         indegree: Dict[Tuple[str, str], int] = {k: 0 for k in nodes.keys()}
 
@@ -52,16 +49,14 @@ class LearningPathPlanner:
             outgoing[prereq].add(topic)
             indegree[topic] += 1
 
+        def by_priority(key: Tuple[str, str]) -> Tuple[float, str]:
+            return -nodes[key].priority_score, nodes[key].topic_key
+
         ready = [key for key, deg in indegree.items() if deg == 0]
         ordered_keys: List[Tuple[str, str]] = []
 
         while ready:
-            ready.sort(
-                key=lambda key: (
-                    -nodes[key].priority_score,
-                    nodes[key].topic_key,
-                )
-            )
+            ready.sort(key=by_priority)
             current = ready.pop(0)
             ordered_keys.append(current)
             for nxt in sorted(outgoing[current]):
@@ -72,12 +67,7 @@ class LearningPathPlanner:
         if len(ordered_keys) < len(nodes):
             # If cycles exist, append remaining by priority.
             remaining = [key for key in nodes.keys() if key not in ordered_keys]
-            remaining.sort(
-                key=lambda key: (
-                    -nodes[key].priority_score,
-                    nodes[key].topic_key,
-                )
-            )
+            remaining.sort(key=by_priority)
             ordered_keys.extend(remaining)
 
         return [nodes[key] for key in ordered_keys]

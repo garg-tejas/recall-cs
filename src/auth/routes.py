@@ -187,20 +187,9 @@ async def clerk_login(
         await db.commit()
         await db.refresh(user)
     else:
-        # Sync clerk_user_id and profile fields if they changed
-        needs_commit = False
-        if user.clerk_user_id != clerk_user_id:
-            user.clerk_user_id = clerk_user_id
-            needs_commit = True
-        if display_name and user.display_name != display_name:
-            user.display_name = display_name
-            needs_commit = True
-        if avatar_url and user.avatar_url != avatar_url:
-            user.avatar_url = avatar_url
-            needs_commit = True
-        if needs_commit:
-            await db.commit()
-            await db.refresh(user)
+        # Committed below, with the refresh token.
+        user.display_name = display_name or user.display_name
+        user.avatar_url = avatar_url or user.avatar_url
 
     tokens = create_token_pair(user.id)
     user.refresh_jti = tokens["refresh_jti"]
@@ -231,17 +220,8 @@ async def refresh_token(
             headers={"WWW-Authenticate": "Bearer"},
         )
 
-    sub = token_data.get("sub")
-    token_jti = token_data.get("jti")
-    if sub is None:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token payload",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-
     try:
-        user_id = int(sub)
+        user_id = int(token_data.get("sub"))
     except (TypeError, ValueError):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
@@ -259,7 +239,7 @@ async def refresh_token(
         )
 
     # Validate stored jti — prevents use of revoked or stolen refresh tokens
-    if not user.refresh_jti or user.refresh_jti != token_jti:
+    if not user.refresh_jti or user.refresh_jti != token_data.get("jti"):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Refresh token revoked or invalid",

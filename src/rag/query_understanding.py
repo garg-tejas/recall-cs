@@ -37,42 +37,30 @@ def analyze(query: str) -> QueryIntent:
     """Analyze query for intent and extract concept if definition-seeking."""
     q = query.strip()
     q_lower = q.lower()
+    is_definition_seeking = False
     concept: str | None = None
-
-    is_procedural = _is_procedural_query(q_lower)
-    is_comparative = _is_comparative_query(q_lower)
 
     for pat, grp in _DEFINITION_PATTERNS:
         m = pat.search(q)
         if m:
-            raw = m.group(grp).strip()
-            if raw:
-                concept = raw.rstrip("?").strip()
-            negative = _negative_signals_for_query(concept, q_lower)
-            return QueryIntent(
-                is_definition_seeking=True,
-                concept=concept or None,
-                negative_signals=negative,
-                is_procedural=is_procedural,
-                is_comparative=is_comparative,
-            )
+            is_definition_seeking = True
+            concept = m.group(grp).strip().rstrip("?").strip() or None
+            break
 
-    negative = _negative_signals_for_query(None, q_lower)
     return QueryIntent(
-        is_definition_seeking=False,
-        concept=None,
-        negative_signals=negative,
-        is_procedural=is_procedural,
-        is_comparative=is_comparative,
+        is_definition_seeking=is_definition_seeking,
+        concept=concept,
+        negative_signals=_negative_signals_for_query(q_lower),
+        is_procedural=_is_procedural_query(q_lower),
+        is_comparative=_is_comparative_query(q_lower),
     )
 
 
-def _negative_signals_for_query(concept: str | None, q_lower: str) -> List[str]:
+def _negative_signals_for_query(q_lower: str) -> List[str]:
     """Return phrases that should be treated as negative signals for this query."""
     signals: List[str] = []
-    c_lower = (concept or "").lower()
 
-    if ("tcp" in q_lower or "tcp" in c_lower) and "handshake" in q_lower:
+    if "tcp" in q_lower and "handshake" in q_lower:
         signals.extend(["tls", "record protocol", "authentication protocol"])
 
     if "b+ tree" in q_lower or "b plus tree" in q_lower or "b-tree" in q_lower:

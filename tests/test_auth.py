@@ -62,7 +62,6 @@ class _FakeSession:
 
 @pytest.mark.anyio
 async def test_get_current_user_with_valid_token():
-    # Prepare a fake user and DB session
     user = User(
         id=1,
         email="test@example.com",

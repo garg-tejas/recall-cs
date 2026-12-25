@@ -1,18 +1,15 @@
 from __future__ import annotations
 
 import datetime as dt
-from dataclasses import dataclass
-from typing import Callable, Iterable, List, Optional, Sequence, cast
+from typing import Callable, Iterable, List, Optional, Sequence
 
 from src.db.models import Card, ReviewAttempt, ReviewState, Topic
-from src.skills.scheduler import SM2Scheduler, SupportsSM2State
+from src.skills.scheduler import SM2Scheduler
 
 
-@dataclass
-class QuizSelectionConfig:
-    """Configuration for how many cards to surface per session."""
-
-    default_limit: int = 20
+def _topic_name(card: Card) -> Optional[str]:
+    topic: Optional[Topic] = getattr(card, "topic", None)
+    return getattr(topic, "name", None)
 
 
 class QuizService:
@@ -25,8 +22,7 @@ class QuizService:
     and then persist any changes.
     """
 
-    def __init__(self, config: Optional[QuizSelectionConfig] = None) -> None:
-        self.config = config or QuizSelectionConfig()
+    def __init__(self) -> None:
         self.scheduler = SM2Scheduler()
 
     def get_next_cards(
@@ -36,7 +32,7 @@ class QuizService:
         cards: Sequence[Card],
         review_states: Iterable[ReviewState],
         topics: Optional[Sequence[str]] = None,
-        limit: Optional[int] = None,
+        limit: int = 20,
         now: Optional[dt.datetime] = None,
         new_card_rank: Optional[Callable[[Card], int]] = None,
     ) -> List[Card]:
@@ -51,18 +47,9 @@ class QuizService:
         - Optionally filter by topic names (Topic.name).
         - Variants are alternate wordings of a canonical card, never candidates.
         """
-        if limit is None or limit <= 0:
-            limit = self.config.default_limit
-
         now = now or dt.datetime.now(dt.timezone.utc)
 
         topic_filter = set(topics) if topics else None
-
-        def _topic_name(card: Card) -> Optional[str]:
-            topic: Optional[Topic] = getattr(card, "topic", None)
-            if topic is None:
-                return None
-            return getattr(topic, "name", None)
 
         # Filter cards by topic if requested.
         # Accept either Topic.name (e.g. "cn") or Card.topic_key (e.g. "cn:core").
@@ -89,7 +76,6 @@ class QuizService:
             if state and state.due_at is not None and state.due_at <= now:
                 due_entries.append((state.due_at, card))
 
-        # Sort due cards by due_at earliest first.
         for _, card in sorted(due_entries, key=lambda x: x[0]):
             due_cards.append(card)
             if len(due_cards) >= limit:
@@ -119,9 +105,6 @@ class QuizService:
         and constructs a `ReviewAttempt`, but does not persist them.
         Callers are responsible for adding them to a session and committing.
         """
-        if quality < 0 or quality > 5:
-            raise ValueError("quality must be between 0 and 5")
-
         now = now or dt.datetime.now(dt.timezone.utc)
 
         state = review_state
@@ -138,11 +121,7 @@ class QuizService:
             )
 
         # Update spaced-repetition state using SM-2.
-        # ReviewState satisfies SupportsSM2State at runtime (Mapped[int] → int),
-        # but static checkers can't see through SQLAlchemy descriptors.
-        updated_state: ReviewState = self.scheduler.compute_next(  # type: ignore[assignment]
-            cast(SupportsSM2State, state), quality=quality, now=now
-        )
+        updated_state = self.scheduler.compute_next(state, quality=quality, now=now)
 
         attempt = ReviewAttempt(
             user_id=user_id,
@@ -161,7 +140,6 @@ class QuizService:
         user_id: int,
         cards: Sequence[Card],
         review_states: Iterable[ReviewState],
-        topics: Optional[Sequence[str]] = None,
         now: Optional[dt.datetime] = None,
     ) -> List[dict]:
         """
@@ -172,15 +150,7 @@ class QuizService:
         """
         now = now or dt.datetime.now(dt.timezone.utc)
         today = now.date()
-        topic_filter = set(topics) if topics else None
 
-        def _topic_name(card: Card) -> Optional[str]:
-            topic: Optional[Topic] = getattr(card, "topic", None)
-            if topic is None:
-                return None
-            return getattr(topic, "name", None)
-
-        # Map card_id -> card and topic.
         card_by_id: dict[int, Card] = {}
         topic_for_card: dict[int, Optional[str]] = {}
 
@@ -188,12 +158,9 @@ class QuizService:
             if getattr(card, "variant_of_card_id", None) is not None:
                 continue
             name = _topic_name(card)
-            if topic_filter is not None and name not in topic_filter:
-                continue
             card_by_id[card.id] = card
             topic_for_card[card.id] = name
 
-        # Initialize counters.
         stats: dict[str, dict] = {}
 
         for card_id, card in card_by_id.items():
@@ -208,7 +175,6 @@ class QuizService:
                 }
             stats[topic_name]["total"] += 1
 
-        # Aggregate over review states for this user.
         for rs in review_states:
             if rs.user_id != user_id:
                 continue
@@ -216,16 +182,7 @@ class QuizService:
                 continue
 
             topic_name = topic_for_card.get(rs.card_id) or "unknown"
-            entry = stats.setdefault(
-                topic_name,
-                {
-                    "topic": topic_name,
-                    "total": 0,
-                    "learned": 0,
-                    "due_today": 0,
-                    "overdue": 0,
-                },
-            )
+            entry = stats[topic_name]
 
             if rs.repetitions > 0:
                 entry["learned"] += 1

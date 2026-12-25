@@ -33,11 +33,6 @@ MODELS = (User, Topic, Card, ReviewState, ReviewAttempt, TopicTaxonomyNode, Topi
 
 
 @pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
-
-@pytest.fixture
 async def env(tmp_path):
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/t.db")
     async with engine.begin() as conn:

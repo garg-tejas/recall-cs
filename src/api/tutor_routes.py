@@ -1,5 +1,5 @@
 """
-AI Tutor API routes: conversation CRUD + streaming/non-streaming chat.
+AI Tutor API routes: conversation CRUD and streaming chat.
 """
 
 from __future__ import annotations
@@ -25,10 +25,9 @@ from src.api.tutor_models import (
     ConversationOut,
     CreateConversationRequest,
     TutorChatRequest,
-    TutorChatResponse,
 )
 from src.api.rate_limit import limiter
-from src.api.streaming import chunk_summaries, stream_tokens
+from src.api.streaming import chunk_summaries, sse_event, stream_tokens
 from src.auth.dependencies import get_current_active_user
 from src.db.models import ChatMessage, Conversation, User
 from src.db.session import get_db
@@ -38,15 +37,6 @@ from src.llm import LLMError
 logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/api/tutor", tags=["tutor"])
-
-
-def _sse_event(event: str, data: str) -> str:
-    return f"event: {event}\ndata: {data}\n\n"
-
-
-# ------------------------------------------------------------------
-# Conversation CRUD
-# ------------------------------------------------------------------
 
 
 @router.get("/conversations", response_model=ConversationListResponse)
@@ -177,11 +167,6 @@ async def delete_conversation(
     return {"ok": True}
 
 
-# ------------------------------------------------------------------
-# Chat helpers
-# ------------------------------------------------------------------
-
-
 async def _load_conversation_history(
     db: AsyncSession, user_id: int, conversation_id: int | None
 ) -> tuple[Conversation | None, list[dict]]:
@@ -234,110 +219,6 @@ async def _save_message(
     await db.commit()
 
 
-# ------------------------------------------------------------------
-# Non-streaming chat
-# ------------------------------------------------------------------
-
-
-@router.post("/chat", response_model=TutorChatResponse)
-@limiter.limit("30/minute")
-async def tutor_chat(
-    body: TutorChatRequest,
-    request: Request,
-    db: Annotated[AsyncSession, Depends(get_db)],
-    current_user: Annotated[User, Depends(get_current_active_user)],
-) -> TutorChatResponse | JSONResponse:
-    """Answer a question using the tutor RAG agent (with optional conversation history)."""
-    tutor_agent = getattr(request.app.state, "tutor_agent", None)
-    chunks_by_id = getattr(request.app.state, "chunks_by_id", {})
-    chunks_loaded = getattr(request.app.state, "chunks_loaded", 0)
-
-    if tutor_agent is None or chunks_loaded == 0:
-        return JSONResponse(
-            status_code=503,
-            content={"detail": "Tutor service unavailable."},
-        )
-
-    conv, history = await _load_conversation_history(
-        db, current_user.id, body.conversation_id
-    )
-
-    # Scope retrieval to subject if set on conversation or request
-    subject = body.subject or (conv.subject if conv else None)
-
-    try:
-        resp = await asyncio.wait_for(
-            asyncio.to_thread(tutor_agent.answer, body.query, history, subject=subject),
-            timeout=45.0,
-        )
-    except asyncio.TimeoutError:
-        return JSONResponse(
-            status_code=504, content={"detail": "Tutor LLM request timed out"}
-        )
-    except LLMError:
-        logger.exception("Tutor chat failed")
-        return JSONResponse(
-            status_code=502, content={"detail": "The tutor is unavailable."}
-        )
-
-    # Create conversation if none exists
-    if conv is None:
-        title = body.query[:60] + ("..." if len(body.query) > 60 else "")
-        conv = Conversation(
-            user_id=current_user.id,
-            title=title,
-            subject=subject,
-        )
-        db.add(conv)
-        await db.commit()
-        await db.refresh(conv)
-
-    # Save user question
-    await _save_message(db, conv.id, "user", body.query)
-
-    # Save assistant response with citations/chunks
-    citations_out = [
-        CitationOut(index=c.index, chunk_id=c.chunk_id, snippet=c.snippet)
-        for c in resp.citations
-    ]
-    chunks_used = []
-    for cid in resp.sources_used:
-        chunk = chunks_by_id.get(cid)
-        if chunk:
-            chunks_used.append(
-                ChunkSummary(
-                    id=chunk.id,
-                    header_path=chunk.header_path,
-                    snippet=(chunk.text[:300] + "...")
-                    if len(chunk.text) > 300
-                    else chunk.text,
-                )
-            )
-        else:
-            chunks_used.append(ChunkSummary(id=cid, header_path="", snippet=""))
-
-    await _save_message(
-        db,
-        conv.id,
-        "assistant",
-        resp.answer,
-        citations=[c.model_dump() for c in citations_out],
-        chunks=[c.model_dump() for c in chunks_used],
-    )
-
-    return TutorChatResponse(
-        answer=resp.answer,
-        citations=citations_out,
-        chunks_used=chunks_used,
-        conversation_id=conv.id,
-    )
-
-
-# ------------------------------------------------------------------
-# Streaming chat (SSE)
-# ------------------------------------------------------------------
-
-
 async def _stream_tutor_chat(
     request: Request,
     body: TutorChatRequest,
@@ -349,7 +230,7 @@ async def _stream_tutor_chat(
     chunks_by_id = getattr(request.app.state, "chunks_by_id", {})
 
     if tutor_agent is None:
-        yield _sse_event("error", json.dumps({"detail": "Tutor service unavailable."}))
+        yield sse_event("error", {"detail": "Tutor service unavailable."})
         return
 
     conv, history = await _load_conversation_history(
@@ -372,7 +253,7 @@ async def _stream_tutor_chat(
 
     def error(detail: str) -> str:
         # The question is saved by now, so a retry must continue this conversation.
-        return _sse_event("error", json.dumps({"detail": detail, "conversation_id": conv.id}))
+        return sse_event("error", {"detail": detail, "conversation_id": conv.id})
 
     try:
         retrieval = await asyncio.to_thread(
@@ -385,10 +266,9 @@ async def _stream_tutor_chat(
     results, fallback = retrieval.results, retrieval.fallback
     if fallback is not None:
         await _save_message(db, conv.id, "assistant", fallback.answer)
-        yield _sse_event("token", json.dumps({"token": fallback.answer}))
-        yield _sse_event(
-            "done",
-            json.dumps({"citations": [], "chunks_used": [], "conversation_id": conv.id}),
+        yield sse_event("token", {"token": fallback.answer})
+        yield sse_event(
+            "done", {"citations": [], "chunks_used": [], "conversation_id": conv.id}
         )
         return
 
@@ -399,7 +279,7 @@ async def _stream_tutor_chat(
             getattr(request.app.state, "llm_executor", None),
         ):
             parts.append(token)
-            yield _sse_event("token", json.dumps({"token": token}))
+            yield sse_event("token", {"token": token})
     except TimeoutError:
         yield error("LLM stream timed out")
         return
@@ -420,7 +300,6 @@ async def _stream_tutor_chat(
         for c in citations
     ]
 
-    # Save assistant response
     await _save_message(
         db,
         conv.id,
@@ -430,15 +309,13 @@ async def _stream_tutor_chat(
         chunks=chunks_used,
     )
 
-    yield _sse_event(
+    yield sse_event(
         "done",
-        json.dumps(
-            {
-                "citations": citations_out,
-                "chunks_used": chunks_used,
-                "conversation_id": conv.id,
-            }
-        ),
+        {
+            "citations": citations_out,
+            "chunks_used": chunks_used,
+            "conversation_id": conv.id,
+        },
     )
 
 

@@ -22,7 +22,6 @@ class BM25Index:
 
     @classmethod
     def from_chunks(cls, chunks: List[ChunkRecord]) -> "BM25Index":
-        """Build BM25 index from chunks."""
         tokenized_docs = [list(iter_tokens(c.text)) for c in chunks]
         bm25 = BM25Okapi(tokenized_docs)
         return cls(bm25=bm25, chunks=chunks)
@@ -30,7 +29,6 @@ class BM25Index:
     def search(
         self, query: str, top_k: int = 5, *, subject: str | None = None
     ) -> List[Tuple[ChunkRecord, float]]:
-        """Search for top-k chunks matching the query."""
         query_tokens = list(iter_tokens(query))
         scores = self.bm25.get_scores(query_tokens)
         indexed_scores = [

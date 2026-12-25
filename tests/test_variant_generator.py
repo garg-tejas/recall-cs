@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from src.db.models import Card, Topic
-from src.skills.variant_generator import _extract_json_object, _valid_payload
+from src.skills.variant_generator import _valid_payload
 
 
 def _canonical_card() -> Card:
@@ -21,20 +21,6 @@ def _canonical_card() -> Card:
     )
     card.topic = topic  # type: ignore[attr-defined]
     return card
-
-
-def test_extract_json_object_from_fenced_content():
-    raw = """```json
-{
-  "query": "How can deadlock be prevented in systems design?",
-  "answer": "Break at least one Coffman condition.",
-  "question_type": "procedural",
-  "difficulty": "medium"
-}
-```"""
-    parsed = _extract_json_object(raw)
-    assert parsed is not None
-    assert parsed["question_type"] == "procedural"
 
 
 def test_valid_payload_rejects_same_question_text():

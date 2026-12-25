@@ -10,7 +10,7 @@ import os
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 
-import src.config  # noqa: F401  (loads .env before other modules read the environment)
+from src.config import env_int  # first: loads .env before other modules read the environment
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from slowapi import _rate_limit_exceeded_handler
@@ -68,21 +68,7 @@ def _get_cors_origins() -> list[str]:
     if not raw:
         return ["http://localhost:5173"]
 
-    origins = [o.strip() for o in raw.split(",") if o.strip()]
-    if origins == ["*"]:
-        return ["*"]
-    return origins
-
-
-def _get_env_int(name: str, default: int, *, minimum: int = 1) -> int:
-    raw = os.getenv(name)
-    if raw is None:
-        return default
-    try:
-        value = int(raw)
-    except ValueError:
-        return default
-    return max(minimum, value)
+    return [o.strip() for o in raw.split(",") if o.strip()]
 
 
 @asynccontextmanager
@@ -106,7 +92,6 @@ async def lifespan(app: FastAPI):
     app.state.session_last_seen = {}
     app.state.quiz_sessions = {}
     app.state.tutor_agent = None
-    app.state.startup_complete = False
     app.state.llm_executor = ThreadPoolExecutor(
         max_workers=8, thread_name_prefix="llm-"
     )
@@ -126,7 +111,6 @@ async def lifespan(app: FastAPI):
             app.state.session_service = QuizSessionService(
                 chunks_by_id=app.state.chunks_by_id
             )
-            app.state.startup_complete = True
             logger.info("Background startup complete. %s chunks loaded.", chunks_loaded)
         except Exception:
             logger.exception("Background startup failed.")
@@ -147,12 +131,12 @@ app = FastAPI(
     redoc_url=None,
     lifespan=lifespan,
 )
-app.state.conversation_session_ttl_minutes = _get_env_int(
+app.state.conversation_session_ttl_minutes = env_int(
     "CONVERSATION_SESSION_TTL_MINUTES", 120
 )
-app.state.conversation_session_max = _get_env_int("CONVERSATION_SESSION_MAX", 2000)
-app.state.quiz_session_ttl_minutes = _get_env_int("QUIZ_SESSION_TTL_MINUTES", 180)
-app.state.quiz_session_max = _get_env_int("QUIZ_SESSION_MAX", 2000)
+app.state.conversation_session_max = env_int("CONVERSATION_SESSION_MAX", 2000)
+app.state.quiz_session_ttl_minutes = env_int("QUIZ_SESSION_TTL_MINUTES", 180)
+app.state.quiz_session_max = env_int("QUIZ_SESSION_MAX", 2000)
 app.state.limiter = limiter
 app.add_exception_handler(RateLimitExceeded, _rate_limit_exceeded_handler)
 app.add_middleware(SecurityHeadersMiddleware)

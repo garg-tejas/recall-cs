@@ -7,7 +7,7 @@ from __future__ import annotations
 import dataclasses
 import json
 from pathlib import Path
-from typing import Iterable, List, Optional
+from typing import List, Optional
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -65,9 +65,3 @@ def load_chunks(
                 )
             )
     return chunks
-
-
-def iter_chunks(path: Path | None = None) -> Iterable[ChunkRecord]:
-    """Iterate over chunks from JSONL file."""
-    for ch in load_chunks(path):
-        yield ch

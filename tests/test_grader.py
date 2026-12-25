@@ -10,11 +10,6 @@ from src.skills import grader
 pytestmark = pytest.mark.anyio
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
-
 class _StubClient:
     def __init__(self, replies: list) -> None:
         self.replies = list(replies)

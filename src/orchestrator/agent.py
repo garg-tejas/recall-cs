@@ -10,10 +10,10 @@ from typing import List, Optional
 from src.generation import AnswerGenerator, Citation
 from src.generation.context_builder import build_context
 from src.rag.config import RAGConfig
-from src.rag.retriever import Retriever, RetrievalResult
+from src.rag.hybrid import HybridSearcher
+from src.rag.retriever import RetrievalResult
 
 from .evaluator import AnswerEvaluator
-from .memory import ConversationMemory
 from .query_analyzer import QueryAnalyzer
 
 
@@ -66,12 +66,11 @@ class RAGAgent:
 
     def __init__(
         self,
-        retriever: Retriever,
+        retriever: HybridSearcher,
         generator: AnswerGenerator,
         query_analyzer: Optional[QueryAnalyzer] = None,
         rag_config: Optional[RAGConfig] = None,
         evaluator: Optional[AnswerEvaluator] = None,
-        memory: Optional[ConversationMemory] = None,
         max_iterations: int = 2,
     ):
         self.retriever = retriever
@@ -79,7 +78,6 @@ class RAGAgent:
         self.query_analyzer = query_analyzer or QueryAnalyzer()
         self.rag_config = rag_config or RAGConfig()
         self.evaluator = evaluator
-        self.memory = memory
         self.max_iterations = max(1, max_iterations)
 
     def retrieve(
@@ -90,8 +88,6 @@ class RAGAgent:
         subject: Optional[str] = None,
     ) -> Retrieval:
         """Resolve follow-ups against the history, then retrieve. No answer is generated."""
-        if history is None and self.memory is not None:
-            history = self.memory.get_history()
         analysis = self.query_analyzer.analyze(query, history)
         question = analysis.reformulated_query or query
         if not analysis.requires_retrieval:
@@ -119,10 +115,7 @@ class RAGAgent:
     ) -> AgentResponse:
         """Retrieve (single or multi-hop), then generate from the standalone question."""
         retrieval = self.retrieve(query, history, subject=subject)
-        resp = retrieval.fallback or self._generate(retrieval, subject)
-        if self.memory is not None:
-            self.memory.add_turn(query, resp.answer, resp.sources_used)
-        return resp
+        return retrieval.fallback or self._generate(retrieval, subject)
 
     def _generate(self, retrieval: Retrieval, subject: Optional[str]) -> AgentResponse:
         question, results = retrieval.question, retrieval.results

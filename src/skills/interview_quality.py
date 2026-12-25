@@ -8,9 +8,7 @@ should come from LLM review, while this layer only catches malformed entries.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Any, Dict, Optional
-
-from src.rag.index import ChunkRecord
+from typing import Any, Dict
 
 
 VALID_QUESTION_TYPES = {"definition", "procedural", "comparative", "factual"}
@@ -27,7 +25,6 @@ class InterviewQualityAssessment:
 def assess_interview_quality(
     question: Dict[str, Any],
     *,
-    chunk: Optional[ChunkRecord] = None,
     min_score: int = 70,
 ) -> InterviewQualityAssessment:
     """
@@ -36,7 +33,6 @@ def assess_interview_quality(
     This function is deliberately keyword-agnostic and does not infer interview
     depth from specific words or prefixes.
     """
-    _ = chunk
     reasons: list[str] = []
 
     query = str(question.get("query") or "").strip()
@@ -109,8 +105,6 @@ def assess_interview_quality(
 
     score = max(0, min(100, score))
     keep = score >= min_score
-    if not keep and not reasons:
-        reasons.append("structural quality below threshold")
 
     return InterviewQualityAssessment(score=score, keep=keep, reasons=reasons)
 

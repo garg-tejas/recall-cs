@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from statistics import mean
 from typing import Iterable, Optional, Sequence, Tuple
 
-from sqlalchemy import and_, select
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from src.db.models import (
@@ -19,12 +19,7 @@ from src.db.models import (
 
 @dataclass
 class SWOTConfig:
-    """Named constants for MasterySWOTEngine scoring.
-
-    Mirrors the SM2Config pattern from scheduler.py — every magic number
-    used in compute() is exposed here so callers can tune without
-    touching formulas.
-    """
+    """Named constants for MasterySWOTEngine scoring."""
 
     # Recent-trend window (number of most-recent attempts to average)
     recent_trend_window: int = 3
@@ -156,15 +151,10 @@ class MasterySWOTEngine:
                 continue
             states_by_topic.setdefault(topic, []).append(state)
 
-        active_topics = (
-            set(attempts_by_topic.keys())
-            | set(states_by_topic.keys())
-            | set(topic_for_card.values())
-        )
         mastery_out: dict[tuple[str, str], MasterySnapshot] = {}
         swot_out: dict[tuple[str, str], SWOTSnapshot] = {}
 
-        for topic in active_topics:
+        for topic in set(topic_for_card.values()):
             topic_attempts = sorted(
                 attempts_by_topic.get(topic, []),
                 key=lambda a: a.attempted_at,
@@ -295,20 +285,16 @@ class MasterySWOTRepository:
 
         mastery_result = await db.execute(
             select(UserTopicMastery).where(
-                and_(
-                    UserTopicMastery.user_id == user_id,
-                    UserTopicMastery.subject.in_(subjects),
-                    UserTopicMastery.topic_key.in_(topic_keys),
-                )
+                UserTopicMastery.user_id == user_id,
+                UserTopicMastery.subject.in_(subjects),
+                UserTopicMastery.topic_key.in_(topic_keys),
             )
         )
         swot_result = await db.execute(
             select(UserTopicSWOT).where(
-                and_(
-                    UserTopicSWOT.user_id == user_id,
-                    UserTopicSWOT.subject.in_(subjects),
-                    UserTopicSWOT.topic_key.in_(topic_keys),
-                )
+                UserTopicSWOT.user_id == user_id,
+                UserTopicSWOT.subject.in_(subjects),
+                UserTopicSWOT.topic_key.in_(topic_keys),
             )
         )
         mastery_rows = {
@@ -326,8 +312,6 @@ class MasterySWOTRepository:
                     user_id=user_id,
                     subject=snap.subject,
                     topic_key=snap.topic_key,
-                    created_at=now,
-                    updated_at=now,
                 )
                 db.add(row)
             row.attempt_count = snap.attempt_count
@@ -347,8 +331,6 @@ class MasterySWOTRepository:
                     user_id=user_id,
                     subject=snap.subject,
                     topic_key=snap.topic_key,
-                    created_at=now,
-                    updated_at=now,
                 )
                 db.add(row)
             row.strength_score = snap.strength_score
@@ -368,15 +350,13 @@ async def refresh_user_swot(
     cards: Sequence[Card],
     review_states: Sequence[ReviewState],
     review_attempts: Sequence[ReviewAttempt],
-    now: Optional[dt.datetime] = None,
-) -> tuple[dict[tuple[str, str], MasterySnapshot], dict[tuple[str, str], SWOTSnapshot]]:
+) -> None:
     engine = MasterySWOTEngine()
     repo = MasterySWOTRepository()
     mastery, swot = engine.compute(
         cards=cards,
         review_states=review_states,
         review_attempts=review_attempts,
-        now=now,
     )
     await repo.upsert(
         db=db,
@@ -384,4 +364,3 @@ async def refresh_user_swot(
         mastery=mastery,
         swot=swot,
     )
-    return mastery, swot

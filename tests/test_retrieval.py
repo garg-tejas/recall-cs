@@ -16,7 +16,6 @@ from src.rag import (
     HybridSearcher,
     RAGConfig,
     RetrievalResult,
-    load_chunks,
 )
 
 
@@ -55,7 +54,6 @@ def sample_chunks() -> list[ChunkRecord]:
 
 
 def test_bm25_index_search(sample_chunks: list[ChunkRecord]):
-    """Test BM25 index search."""
     index = BM25Index.from_chunks(sample_chunks)
     results = index.search("deadlock", top_k=2)
     
@@ -65,7 +63,6 @@ def test_bm25_index_search(sample_chunks: list[ChunkRecord]):
 
 
 def test_dense_index_search(sample_chunks: list[ChunkRecord]):
-    """Test dense index search."""
     index = DenseIndex.from_chunks(sample_chunks)
     results = index.search("what is a deadlock", top_k=2)
     
@@ -74,7 +71,6 @@ def test_dense_index_search(sample_chunks: list[ChunkRecord]):
 
 
 def test_hybrid_searcher_search(sample_chunks: list[ChunkRecord]):
-    """Test HybridSearcher search returns RetrievalResult."""
     searcher = HybridSearcher.from_chunks(
         sample_chunks,
         use_reranker=False,
@@ -150,23 +146,20 @@ def test_embedding_cache_is_rebuilt_when_text_changes():
 
 
 def test_hybrid_searcher_with_config(sample_chunks: list[ChunkRecord]):
-    """Test HybridSearcher with custom RAGConfig."""
     config = RAGConfig(
         use_hyde=False,
         use_reranker=False,
         use_query_rewriting=True,
-        top_k=3,
+        top_k=1,
         candidate_k=10,
     )
     searcher = HybridSearcher.from_chunks(sample_chunks, config=config)
     results = searcher.search("deadlock")
     
-    assert len(results) <= config.top_k
-    assert all(isinstance(r, RetrievalResult) for r in results)
+    assert [r.chunk.id for r in results] == ["test_001"]
 
 
 def test_hybrid_searcher_search_raw(sample_chunks: list[ChunkRecord]):
-    """Test HybridSearcher search_raw for backward compatibility."""
     searcher = HybridSearcher.from_chunks(
         sample_chunks,
         use_reranker=False,
@@ -179,49 +172,6 @@ def test_hybrid_searcher_search_raw(sample_chunks: list[ChunkRecord]):
     assert len(results[0]) == 2
     assert isinstance(results[0][0], ChunkRecord)
     assert isinstance(results[0][1], float)
-
-
-def test_retrieval_result():
-    """Test RetrievalResult dataclass."""
-    chunk = ChunkRecord(
-        id="test",
-        book_id="book",
-        header_path="Header",
-        chunk_type="section",
-        key_terms=[],
-        text="Test text",
-    )
-    result = RetrievalResult(chunk=chunk, score=0.95, source="hybrid")
-    
-    assert result.chunk.id == "test"
-    assert result.score == 0.95
-    assert result.source == "hybrid"
-
-
-@pytest.mark.skipif(
-    True,
-    reason="chunks.jsonl integration test - enable when data is available",
-)
-def test_integration_with_real_data():
-    """Integration test with real chunks.jsonl if available."""
-    try:
-        chunks = load_chunks()
-    except FileNotFoundError:
-        pytest.skip("chunks.jsonl not found")
-    
-    if len(chunks) == 0:
-        pytest.skip("No chunks loaded")
-    
-    searcher = HybridSearcher.from_chunks(
-        chunks[:100],
-        use_reranker=False,
-        use_hyde=False,
-    )
-    results = searcher.search("what is a deadlock", top_k=5)
-    
-    assert len(results) > 0
-    assert all(isinstance(r, RetrievalResult) for r in results)
-    assert all(r.score > 0 for r in results)
 
 
 def test_subject_scopes_hybrid_search():

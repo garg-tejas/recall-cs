@@ -2,9 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import datetime as dt
-import json
 import logging
-import re
 from typing import Any, Optional
 
 from sqlalchemy import select
@@ -13,36 +11,14 @@ from sqlalchemy.orm import selectinload
 
 from src.db.models import Card, ReviewAttempt
 from src.llm import create_client
-from src.skills.interview_quality import assess_interview_quality
+from src.llm.json_reply import extract_json_object
+from src.skills.interview_quality import (
+    VALID_DIFFICULTY,
+    VALID_QUESTION_TYPES,
+    assess_interview_quality,
+)
 
 logger = logging.getLogger(__name__)
-
-
-_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*\})\s*```", re.DOTALL)
-
-
-def _extract_json_object(raw: str) -> Optional[dict[str, Any]]:
-    if not raw or not raw.strip():
-        return None
-
-    text = raw.strip()
-    candidates = [text]
-    fenced = _JSON_FENCE_RE.search(text)
-    if fenced:
-        candidates.insert(0, fenced.group(1))
-    if not text.startswith("{"):
-        generic = re.search(r"\{.*\}", text, re.DOTALL)
-        if generic:
-            candidates.append(generic.group(0))
-
-    for candidate in candidates:
-        try:
-            parsed = json.loads(candidate)
-        except Exception:
-            continue
-        if isinstance(parsed, dict):
-            return parsed
-    return None
 
 
 def _valid_payload(payload: dict[str, Any], canonical: Card) -> bool:
@@ -54,9 +30,9 @@ def _valid_payload(payload: dict[str, Any], canonical: Card) -> bool:
         return False
     if query.lower() == canonical.question.strip().lower():
         return False
-    if qtype not in {"definition", "procedural", "comparative", "factual"}:
+    if qtype not in VALID_QUESTION_TYPES:
         return False
-    if difficulty not in {"easy", "medium", "hard"}:
+    if difficulty not in VALID_DIFFICULTY:
         return False
     return True
 
@@ -72,9 +48,7 @@ class VariantGenerator:
         db: AsyncSession,
         user_id: int,
         canonical_card: Card,
-        now: Optional[dt.datetime] = None,
     ) -> Card:
-        now = now or dt.datetime.now(dt.timezone.utc)
         variants_result = await db.execute(
             select(Card)
             .options(selectinload(Card.topic))
@@ -95,8 +69,6 @@ class VariantGenerator:
             )
             last_seen: dict[int, dt.datetime] = {}
             for served_id, attempted_at in recent_result.all():
-                if served_id is None:
-                    continue
                 if served_id not in last_seen:
                     last_seen[served_id] = attempted_at
 
@@ -111,33 +83,15 @@ class VariantGenerator:
                         variant.id, dt.datetime.min.replace(tzinfo=dt.timezone.utc)
                     ),
                 )[0]
-            if chosen.topic is None and canonical_card.topic is not None:  # type: ignore[union-attr]
-                chosen.topic = canonical_card.topic  # type: ignore[assignment]
             return chosen
 
         # No existing variants — return canonical immediately and generate in background.
-        task = asyncio.create_task(
-            self._generate_variant_background(
-                canonical_card=canonical_card,
-                topic_id=canonical_card.topic_id,
-                source_chunk_id=canonical_card.source_chunk_id,
-                tags=canonical_card.tags,
-                topic_key=canonical_card.topic_key,
-            )
-        )
+        task = asyncio.create_task(self._generate_variant_background(canonical_card))
         self._pending_tasks.add(task)
         task.add_done_callback(self._pending_tasks.discard)
         return canonical_card
 
-    async def _generate_variant_background(
-        self,
-        *,
-        canonical_card: Card,
-        topic_id: int,
-        source_chunk_id: Optional[str],
-        tags: Optional[str],
-        topic_key: Optional[str],
-    ) -> None:
+    async def _generate_variant_background(self, canonical_card: Card) -> None:
         """Background task: generate a variant and persist it."""
         try:
             payload = await asyncio.to_thread(
@@ -162,20 +116,20 @@ class VariantGenerator:
                 )
                 return
 
-            # Import session factory here to avoid circular imports
+            # Imported here: the session module needs DATABASE_URL at import time
             from src.db.session import AsyncSessionLocal
 
             async with AsyncSessionLocal() as db:
                 now = dt.datetime.now(dt.timezone.utc)
                 variant = Card(
-                    topic_id=topic_id,
+                    topic_id=canonical_card.topic_id,
                     question=payload["query"],
                     answer=payload["answer"],
                     difficulty=payload["difficulty"],
                     question_type=payload["question_type"],
-                    source_chunk_id=source_chunk_id,
-                    tags=tags,
-                    topic_key=topic_key,
+                    source_chunk_id=canonical_card.source_chunk_id,
+                    tags=canonical_card.tags,
+                    topic_key=canonical_card.topic_key,
                     variant_of_card_id=canonical_card.id,
                     generation_origin="runtime_variant",
                     provenance_json={
@@ -233,7 +187,7 @@ Output format:
         except Exception:
             return None
 
-        payload = _extract_json_object(raw)
+        payload = extract_json_object(raw)
         if not payload or not _valid_payload(payload, canonical):
             return None
         return {

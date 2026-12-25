@@ -9,9 +9,11 @@ from typing import List, Optional
 
 from pydantic import BaseModel, Field
 
+from src.api.models import ChunkSummary, CitationOut
+
 
 class TutorChatRequest(BaseModel):
-    """Request body for POST /api/tutor/chat."""
+    """Request body for POST /api/tutor/chat/stream."""
 
     query: str = Field(..., min_length=1, max_length=2000, description="User question")
     conversation_id: Optional[int] = Field(
@@ -20,31 +22,6 @@ class TutorChatRequest(BaseModel):
     subject: Optional[str] = Field(
         None, description="Optional subject scope (os, cn, dbms)"
     )
-
-
-class CitationOut(BaseModel):
-    """Citation in tutor response."""
-
-    index: int
-    chunk_id: str
-    snippet: str = ""
-
-
-class ChunkSummary(BaseModel):
-    """Summary of a chunk used in the answer."""
-
-    id: str
-    header_path: str
-    snippet: str = ""
-
-
-class TutorChatResponse(BaseModel):
-    """Response for POST /api/tutor/chat."""
-
-    answer: str
-    citations: List[CitationOut] = Field(default_factory=list)
-    chunks_used: List[ChunkSummary] = Field(default_factory=list)
-    conversation_id: int
 
 
 class ChatMessageOut(BaseModel):

@@ -34,8 +34,6 @@ def build_agent_and_chunks():
         generator=generator,
         rag_config=config,
         evaluator=evaluator,
-        memory=None,
-        max_iterations=2,
     )
     return agent, searcher, chunks_by_id, len(chunks)
 
@@ -54,6 +52,4 @@ def build_tutor_agent(retriever):
         generator=generator,
         rag_config=RAGConfig(),
         evaluator=evaluator,
-        memory=None,
-        max_iterations=2,
     )

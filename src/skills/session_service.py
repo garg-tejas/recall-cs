@@ -28,9 +28,6 @@ class SessionAnswerResult:
     answer: str
     explanation: Optional[str]
     source_chunk_id: Optional[str]
-    concept_summary: str
-    where_you_missed: list[str]
-    should_remediate: bool
     next_card: Optional[Card]
 
 
@@ -207,36 +204,12 @@ class QuizSessionService:
         db: AsyncSession,
         state: QuizSessionState,
     ) -> Optional[Card]:
-        logger.info(
-            "get_current_presented_card: session=%s user=%s cursor=%d total=%d completed=%s",
-            state.session_id, state.user_id, state.cursor, state.total, state.completed,
-        )
-        if state.completed:
-            logger.info("get_current_presented_card: session completed")
-            return None
-        current_index = state.cursor
         canonical_card = state.current_card()
         if canonical_card is None:
-            logger.info(
-                "get_current_presented_card: no card at cursor=%d card_ids=%s cards_by_id_keys=%s",
-                current_index, state.card_ids[:5], list(state.cards_by_id.keys())[:5],
-            )
             return None
-
-        cached_served_id = state.served_card_ids_by_index.get(current_index)
-        if cached_served_id is not None:
-            cached = state.cards_by_id.get(cached_served_id)
-            if cached is not None:
-                return cached
-            served_result = await db.execute(
-                select(Card)
-                .options(selectinload(Card.topic))
-                .where(Card.id == cached_served_id)
-            )
-            loaded = served_result.scalar_one_or_none()
-            if loaded is not None:
-                state.cards_by_id[loaded.id] = loaded
-                return loaded
+        served_id = state.served_card_ids_by_index.get(state.cursor)
+        if served_id is not None:
+            return state.cards_by_id[served_id]
 
         is_due = canonical_card.id in state.due_card_ids
         if is_due:
@@ -245,14 +218,11 @@ class QuizSessionService:
                 user_id=state.user_id,
                 canonical_card=canonical_card,
             )
-            if served.topic is None and canonical_card.topic is not None:  # type: ignore[union-attr]
-                served.topic = canonical_card.topic  # type: ignore[assignment]
         else:
             served = canonical_card
 
         state.cards_by_id[served.id] = served
-        state.served_card_ids_by_index[current_index] = served.id
-        logger.info("get_current_presented_card: returning card_id=%d", served.id)
+        state.served_card_ids_by_index[state.cursor] = served.id
         return served
 
     async def submit_current_answer(
@@ -266,11 +236,8 @@ class QuizSessionService:
         action: Optional[str] = None,
     ) -> SessionAnswerResult:
         canonical = state.current_card()
-        if canonical is None:
-            raise ValueError("Session is already complete")
-
         presented = await self.get_current_presented_card(db=db, state=state)
-        if presented is None:
+        if canonical is None or presented is None:
             raise ValueError("Session is already complete")
         if presented.id != card_id:
             raise ValueError("card_id does not match current session card")
@@ -336,9 +303,6 @@ class QuizSessionService:
             answer=presented.answer,
             explanation=explanation,
             source_chunk_id=presented.source_chunk_id,
-            concept_summary=grade.concept_summary,
-            where_you_missed=grade.where_you_missed,
-            should_remediate=grade.should_remediate,
             next_card=next_card,
         )
 

@@ -1,9 +1,18 @@
-"""Central configuration — loads .env from project root before anything else."""
+"""Central configuration: loads the repository's .env and reads settings from the environment."""
 
 from __future__ import annotations
 
-from dotenv import find_dotenv, load_dotenv
+import os
+from pathlib import Path
 
-# find_dotenv() walks up the directory tree looking for .env,
-# so it works regardless of which file imports this module.
-load_dotenv(find_dotenv(), override=False)
+from dotenv import load_dotenv
+
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
+
+
+def env_int(name: str, default: int, *, minimum: int = 1) -> int:
+    """An integer setting; unset or malformed values give the default."""
+    try:
+        return max(minimum, int(os.getenv(name, "")))
+    except ValueError:
+        return default

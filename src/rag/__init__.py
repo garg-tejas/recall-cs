@@ -19,7 +19,7 @@ from .pgvector_dense import PgVectorDenseIndex
 from .query_rewriter import QueryRewriter
 from .query_understanding import QueryIntent, analyze
 from .reranker import CrossEncoderReranker
-from .retriever import RetrievalResult, Retriever
+from .retriever import RetrievalResult
 
 __all__ = [
     "ChunkRecord",
@@ -34,5 +34,4 @@ __all__ = [
     "analyze",
     "CrossEncoderReranker",
     "RetrievalResult",
-    "Retriever",
 ]

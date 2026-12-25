@@ -9,18 +9,12 @@ import logging
 import os
 import random
 import time
-from pathlib import Path
 from typing import Iterator, List, Optional
 
 import openai
-from dotenv import load_dotenv
 from openai import OpenAI
 
-project_root = Path(__file__).resolve().parents[2]
-env_file = project_root / ".env"
-if env_file.exists():
-    load_dotenv(env_file)
-
+import src.config  # noqa: F401  (loads .env)
 
 # Z.AI / GLM: set LLM_BASE_URL + LLM_API_KEY to use glm-4.7-flash etc.
 LLM_BASE_URL = os.getenv("LLM_BASE_URL")
@@ -193,10 +187,6 @@ class LLMClient:
             logger.warning("LLM call skipped: %s", exc)
             return ""
 
-    def generate(self, prompts: List[str], *args, **kwargs) -> List[str]:
-        """generate_single for each prompt, in order."""
-        return [self.generate_single(prompt, *args, **kwargs) for prompt in prompts]
-
     def stream(
         self,
         prompt: str,
@@ -246,21 +236,14 @@ def create_client(
     )
 
 
-def create_tutor_client(
-    model_name: Optional[str] = None,
-    api_key: Optional[str] = None,
-    base_url: Optional[str] = None,
-) -> LLMClient:
+def create_tutor_client() -> LLMClient:
     """Create an HF Router client for the tutor chat."""
-    key = api_key or HF_ROUTER_API_KEY
-    url = base_url or HF_ROUTER_BASE_URL
-    model = model_name or HF_ROUTER_MODEL
-    if not key:
+    if not HF_ROUTER_API_KEY:
         raise ValueError(
             "HF Router API key required. Set HF_ROUTER_API_KEY or HF_TOKEN env var."
         )
     return LLMClient(
-        model_name=model,
-        api_token=key,
-        base_url=url,
+        model_name=HF_ROUTER_MODEL,
+        api_token=HF_ROUTER_API_KEY,
+        base_url=HF_ROUTER_BASE_URL,
     )

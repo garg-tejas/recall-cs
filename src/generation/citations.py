@@ -28,16 +28,8 @@ def extract_citations(
     Parse [n] references in answer and map to chunk IDs from results.
     results[0] -> [1], results[1] -> [2], etc.
     """
-    if not results:
-        return []
-    indices = set()
-    for m in re.finditer(r"\[(\d+)\]", answer):
-        try:
-            n = int(m.group(1))
-            if 1 <= n <= len(results):
-                indices.add(n)
-        except ValueError:
-            continue
+    cited = {int(n) for n in re.findall(r"\[(\d+)\]", answer)}
+    indices = {n for n in cited if 1 <= n <= len(results)}
     citations: List[Citation] = []
     for n in sorted(indices):
         r = results[n - 1]

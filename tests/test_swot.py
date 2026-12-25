@@ -2,30 +2,9 @@ from __future__ import annotations
 
 import datetime as dt
 
-from src.db.models import Card, ReviewAttempt, ReviewState, Topic
+from src.db.models import ReviewAttempt, ReviewState
 from src.skills.swot import MasterySWOTEngine
-
-
-def _topic(name: str, id_: int) -> Topic:
-    return Topic(id=id_, name=name, description=None)
-
-
-def _card(id_: int, topic: Topic, topic_key: str) -> Card:
-    card = Card(
-        id=id_,
-        topic_id=topic.id,
-        question=f"Q{id_}",
-        answer=f"A{id_}",
-        difficulty="medium",
-        question_type="definition",
-        source_chunk_id=None,
-        tags=None,
-        topic_key=topic_key,
-        generation_origin="seed",
-        provenance_json=None,
-    )
-    card.topic = topic  # type: ignore[attr-defined]
-    return card
+from tests.test_quiz_service import _make_card, _make_topic
 
 
 def _state(
@@ -62,8 +41,8 @@ def _attempt(*, user_id: int, card_id: int, quality: int, when: dt.datetime) -> 
 def test_swot_engine_flags_weakness_for_low_quality_with_overdue():
     engine = MasterySWOTEngine()
     now = dt.datetime(2025, 1, 10, tzinfo=dt.timezone.utc)
-    topic = _topic("os", 1)
-    card = _card(1, topic, "os:deadlock")
+    topic = _make_topic("os", 1)
+    card = _make_card(1, topic, "os:deadlock")
     states = [_state(user_id=1, card_id=1, due_at=now - dt.timedelta(days=2), lapses=2)]
     attempts = [
         _attempt(user_id=1, card_id=1, quality=1, when=now - dt.timedelta(days=4)),
@@ -87,8 +66,8 @@ def test_swot_engine_flags_weakness_for_low_quality_with_overdue():
 def test_swot_engine_flags_strength_for_high_quality_no_backlog():
     engine = MasterySWOTEngine()
     now = dt.datetime(2025, 1, 10, tzinfo=dt.timezone.utc)
-    topic = _topic("dbms", 1)
-    card = _card(11, topic, "dbms:indexing")
+    topic = _make_topic("dbms", 1)
+    card = _make_card(11, topic, "dbms:indexing")
     states = [_state(user_id=1, card_id=11, due_at=now + dt.timedelta(days=3), lapses=0)]
     attempts = [
         _attempt(user_id=1, card_id=11, quality=5, when=now - dt.timedelta(days=5)),

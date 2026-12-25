@@ -7,7 +7,6 @@ Answer generation module for RAG pipeline.
 """
 
 from .citations import Citation, extract_citations
-from .config import GenerationConfig
 from .context_builder import build_context
 from .generator import AnswerGenerator, GeneratedAnswer
 from .prompts import ANSWER_PROMPT
@@ -16,7 +15,6 @@ __all__ = [
     "build_context",
     "Citation",
     "extract_citations",
-    "GenerationConfig",
     "ANSWER_PROMPT",
     "AnswerGenerator",
     "GeneratedAnswer",

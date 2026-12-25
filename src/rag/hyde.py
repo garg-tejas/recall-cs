@@ -17,13 +17,9 @@ class HydeGenerator:
     client: LLMClient
 
     @classmethod
-    def from_env(
-        cls,
-        model_name: Optional[str] = None,
-    ) -> "HydeGenerator":
+    def from_env(cls) -> "HydeGenerator":
         """Construct a HYDE generator using environment-based configuration."""
-        client = create_client(model_name=model_name)
-        return cls(client=client)
+        return cls(client=create_client())
 
     def generate_hypothetical_answer(
         self, query: str, *, subject: Optional[str] = None

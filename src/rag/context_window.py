@@ -37,15 +37,7 @@ def expand_with_neighbors(
     window: int = 1,
 ) -> List[ChunkRecord]:
     """
-    Expand results with neighboring chunks from the same book.
-
-    Args:
-        results: Ranked list of (chunk, score) pairs
-        by_book: Per-book index of chunks
-        window: Number of neighbors to include on each side
-
-    Returns:
-        Deduplicated list of chunks including hits and their neighbors.
+    Results plus up to `window` neighbors on each side from the same book, deduplicated.
     """
     expanded: Dict[str, ChunkRecord] = {}
 

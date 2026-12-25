@@ -42,9 +42,7 @@ def test_sm2_second_success_review():
     state = _make_state()
     now = dt.datetime(2025, 1, 1, tzinfo=dt.timezone.utc)
 
-    # First successful review
     state = scheduler.compute_next(state, quality=5, now=now)
-    # Second successful review
     updated = scheduler.compute_next(state, quality=5, now=now)
 
     assert updated.repetitions == 2

@@ -28,7 +28,7 @@ from src.skills.schemas import (
     SessionProgress,
     TopicStats,
 )
-from src.skills.session_service import QuizSessionState
+from src.skills.session_service import QuizSessionService, QuizSessionState
 from src.skills.swot import refresh_user_swot
 
 router = APIRouter(prefix="/api/quiz", tags=["quiz"])
@@ -96,10 +96,22 @@ def _quiz_sessions_store(request: Request) -> dict[str, QuizSessionState]:
     return store
 
 
-def _to_quiz_card(card: Card, *, canonical_card_id: int | None = None) -> QuizCard:
-    canonical_id = canonical_card_id
-    if canonical_id is None:
-        canonical_id = card.variant_of_card_id or card.id
+def _owned_session(request: Request, session_id: str, user: User) -> QuizSessionState:
+    state = _quiz_sessions_store(request).get(session_id)
+    if state is None or state.user_id != user.id:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
+    return state
+
+
+def _session_service(request: Request) -> QuizSessionService:
+    session_service = getattr(request.app.state, "session_service", None)
+    if session_service is None:
+        raise HTTPException(status_code=503, detail="Quiz service not initialized")
+    return session_service
+
+
+def _to_quiz_card(card: Card) -> QuizCard:
+    canonical_id = card.variant_of_card_id or card.id
     return QuizCard(
         card_id=card.id,
         canonical_card_id=canonical_id,
@@ -154,16 +166,7 @@ async def list_topics(
     stats = QuizService().get_stats(
         user_id=current_user.id, cards=cards, review_states=review_states
     )
-    return [
-        TopicStats(
-            topic=entry["topic"],
-            total=entry["total"],
-            learned=entry["learned"],
-            due_today=entry["due_today"],
-            overdue=entry["overdue"],
-        )
-        for entry in sorted(stats, key=lambda e: e["topic"])
-    ]
+    return [TopicStats(**entry) for entry in sorted(stats, key=lambda e: e["topic"])]
 
 
 _SWOT_TTL_SECONDS = 300  # re-compute SWOT at most once per 5 minutes
@@ -211,17 +214,7 @@ async def get_quiz_stats(
         cards=cards,
         review_states=review_states,
     )
-    topics_stats = [
-        TopicStats(
-            topic=entry["topic"],
-            total=entry["total"],
-            learned=entry["learned"],
-            due_today=entry["due_today"],
-            overdue=entry["overdue"],
-        )
-        for entry in stats_data
-    ]
-    return QuizStatsResponse(topics=topics_stats)
+    return QuizStatsResponse(topics=[TopicStats(**entry) for entry in stats_data])
 
 
 @router.post("/sessions/start", response_model=QuizSessionStartResponse)
@@ -232,9 +225,7 @@ async def start_quiz_session(
     current_user: Annotated[User, Depends(get_current_active_user)],
     request: Request,
 ) -> QuizSessionStartResponse:
-    session_service = getattr(request.app.state, "session_service", None)
-    if session_service is None:
-        raise HTTPException(status_code=503, detail="Quiz service not initialized")
+    session_service = _session_service(request)
     state = await session_service.start_session(
         db=db,
         user_id=current_user.id,
@@ -267,16 +258,8 @@ async def answer_quiz_session(
     current_user: Annotated[User, Depends(get_current_active_user)],
     request: Request,
 ) -> QuizSessionAnswerResponse:
-    store = _quiz_sessions_store(request)
-    state = store.get(session_id)
-    if state is None or state.user_id != current_user.id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Session not found"
-        )
-
-    session_service = getattr(request.app.state, "session_service", None)
-    if session_service is None:
-        raise HTTPException(status_code=503, detail="Quiz service not initialized")
+    state = _owned_session(request, session_id, current_user)
+    session_service = _session_service(request)
     try:
         # Serialise per session so a double submit cannot record the same card twice.
         async with state.lock:
@@ -303,9 +286,9 @@ async def answer_quiz_session(
         show_source_context=bool(outcome.explanation),
         model_score=outcome.grade.score_0_5,
         verdict=outcome.grade.verdict,
-        should_remediate=outcome.should_remediate,
-        concept_summary=outcome.concept_summary,
-        where_you_missed=outcome.where_you_missed,
+        should_remediate=outcome.grade.should_remediate,
+        concept_summary=outcome.grade.concept_summary,
+        where_you_missed=outcome.grade.where_you_missed,
         next_due_at=(
             outcome.updated_state.due_at.isoformat()
             if outcome.updated_state.due_at
@@ -325,16 +308,8 @@ async def skip_quiz_session_card(
     current_user: Annotated[User, Depends(get_current_active_user)],
     request: Request,
 ) -> QuizSessionSkipResponse:
-    store = _quiz_sessions_store(request)
-    state = store.get(session_id)
-    if state is None or state.user_id != current_user.id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Session not found"
-        )
-
-    session_service = getattr(request.app.state, "session_service", None)
-    if session_service is None:
-        raise HTTPException(status_code=503, detail="Quiz service not initialized")
+    state = _owned_session(request, session_id, current_user)
+    session_service = _session_service(request)
     try:
         async with state.lock:
             next_card = await session_service.skip_current_card(
@@ -357,11 +332,6 @@ async def finish_quiz_session(
     current_user: Annotated[User, Depends(get_current_active_user)],
     request: Request,
 ) -> QuizSessionFinishResponse:
-    store = _quiz_sessions_store(request)
-    state = store.get(session_id)
-    if state is None or state.user_id != current_user.id:
-        raise HTTPException(
-            status_code=status.HTTP_404_NOT_FOUND, detail="Session not found"
-        )
-    store.pop(session_id, None)
+    _owned_session(request, session_id, current_user)
+    _quiz_sessions_store(request).pop(session_id, None)
     return QuizSessionFinishResponse(status="finished", session_id=session_id)

@@ -9,6 +9,7 @@ import pytest
 
 from src.llm import client as client_module
 from src.llm import LLMClient, LLMError
+from src.llm.json_reply import extract_json_object
 
 
 @pytest.mark.parametrize(
@@ -35,3 +36,19 @@ def test_empty_settings_fall_back_to_defaults(monkeypatch) -> None:
         monkeypatch.undo()
     assert copy.HF_ROUTER_BASE_URL.startswith("https://")
     assert copy.LLM_MODEL and copy.HF_ROUTER_MODEL
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected"),
+    [
+        ('{"a": 1}', {"a": 1}),
+        ('```json\n{"a": 1}\n```', {"a": 1}),
+        ('```{"a": 1}```', {"a": 1}),
+        ('Sure: {"a": 1} Hope that helps.', {"a": 1}),
+        ("[1]", None),
+        ("no json", None),
+        ("", None),
+    ],
+)
+def test_extract_json_object(reply, expected) -> None:
+    assert extract_json_object(reply) == expected

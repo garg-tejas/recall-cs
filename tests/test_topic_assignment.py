@@ -70,8 +70,3 @@ async def test_existing_cards_are_remapped_and_stale_progress_dropped(tmp_path) 
     await engine.dispose()
     assert keys == ["os:deadlock", "os:deadlock"]
     assert mastery == ["os:deadlock"]
-
-
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"

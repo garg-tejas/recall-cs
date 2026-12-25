@@ -3,14 +3,14 @@ from __future__ import annotations
 import datetime as dt
 
 from src.db.models import Card, ReviewAttempt, ReviewState, Topic
-from src.skills.quiz_service import QuizSelectionConfig, QuizService
+from src.skills.quiz_service import QuizService
 
 
 def _make_topic(name: str, id_: int = 1) -> Topic:
     return Topic(id=id_, name=name, description=None)
 
 
-def _make_card(id_: int, topic: Topic) -> Card:
+def _make_card(id_: int, topic: Topic, topic_key: str | None = None) -> Card:
     card = Card(
         id=id_,
         topic_id=topic.id,
@@ -20,6 +20,7 @@ def _make_card(id_: int, topic: Topic) -> Card:
         question_type="definition",
         source_chunk_id=None,
         tags=None,
+        topic_key=topic_key,
     )
     # Attach topic relationship in-memory for filtering.
     card.topic = topic  # type: ignore[attr-defined]
@@ -41,7 +42,7 @@ def _make_state(user_id: int, card_id: int, due_at: dt.datetime | None) -> Revie
 
 
 def test_get_next_cards_prioritizes_due_then_new():
-    svc = QuizService(QuizSelectionConfig(default_limit=10))
+    svc = QuizService()
     topic = _make_topic("os", 1)
 
     now = dt.datetime(2025, 1, 10, tzinfo=dt.timezone.utc)
@@ -99,7 +100,7 @@ def test_get_next_cards_filters_by_topic():
 
 
 def test_get_next_cards_respects_limit():
-    svc = QuizService(QuizSelectionConfig(default_limit=2))
+    svc = QuizService()
     topic = _make_topic("os", 1)
 
     now = dt.datetime(2025, 1, 10, tzinfo=dt.timezone.utc)
@@ -183,7 +184,6 @@ def test_get_stats_counts_per_topic():
     yesterday = now - dt.timedelta(days=1)
     tomorrow = now + dt.timedelta(days=1)
 
-    # Cards
     c1 = _make_card(1, topic_os)
     c2 = _make_card(2, topic_os)
     c3 = _make_card(3, topic_cn)
@@ -200,11 +200,9 @@ def test_get_stats_counts_per_topic():
         user_id=1,
         cards=[c1, c2, c3],
         review_states=[s1, s2, s3],
-        topics=None,
         now=now,
     )
 
-    # Convert to dict keyed by topic for easier assertions.
     by_topic = {entry["topic"]: entry for entry in stats}
 
     os_stats = by_topic["os"]

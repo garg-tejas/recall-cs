@@ -2,24 +2,9 @@ from __future__ import annotations
 
 import datetime as dt
 from dataclasses import dataclass
-from typing import Optional, Protocol, runtime_checkable
+from typing import Optional
 
-
-@runtime_checkable
-class SupportsSM2State(Protocol):
-    """
-    Minimal protocol for SM-2 state.
-
-    This lets us operate on ORM models (ReviewState) or simple
-    dataclasses in tests, as long as they expose the expected fields.
-    """
-
-    repetitions: int
-    interval_days: int
-    ease_factor: float
-    due_at: Optional[dt.datetime]
-    last_reviewed_at: Optional[dt.datetime]
-    lapses: int
+from src.db.models import ReviewState
 
 
 @dataclass
@@ -48,11 +33,11 @@ class SM2Scheduler:
 
     def compute_next(
         self,
-        state: SupportsSM2State,
+        state: ReviewState,
         quality: int,
         *,
         now: Optional[dt.datetime] = None,
-    ) -> SupportsSM2State:
+    ) -> ReviewState:
         """
         Update the given review state in-place using SM-2 and return it.
         """
@@ -81,7 +66,6 @@ class SM2Scheduler:
             if ef < self.config.min_ease_factor:
                 ef = self.config.min_ease_factor
 
-            # Increment repetitions and compute next interval.
             reps += 1
             if reps == 1:
                 interval = 1

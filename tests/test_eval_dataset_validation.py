@@ -123,7 +123,3 @@ class DatasetValidationTests(unittest.TestCase):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
                 main(["--questions-file", str(path), "--subject", "os", "--validate-only"])
             self.assertEqual(raised.exception.code, 2)
-
-
-if __name__ == "__main__":
-    unittest.main()

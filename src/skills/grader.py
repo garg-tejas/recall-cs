@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import json
 import logging
 import math
 import secrets
@@ -8,6 +7,7 @@ from dataclasses import dataclass
 from typing import Any, Dict, Optional
 
 from src.llm import LLMError, create_client
+from src.llm.json_reply import extract_json_object
 
 logger = logging.getLogger(__name__)
 
@@ -16,10 +16,6 @@ MAX_GRADING_ATTEMPTS = 2
 
 class GradingError(RuntimeError):
     """The answer could not be graded; nothing about the card should change."""
-
-
-def _get_grader_client():
-    return create_client()
 
 
 @dataclass
@@ -40,17 +36,6 @@ def _verdict_for(score: int) -> str:
     if score >= 3:
         return "partially_correct"
     return "incorrect"
-
-
-def _extract_json(raw: str) -> str:
-    """Strip markdown fences and return the inner JSON string."""
-    raw = raw.strip()
-    if raw.startswith("```"):
-        # Remove opening fence (``` or ```json)
-        raw = raw.split("\n", 1)[1] if "\n" in raw else raw
-    if raw.endswith("```"):
-        raw = raw.rsplit("\n", 1)[0]
-    return raw.strip()
 
 
 def _coerce_string_list(value: Any) -> list[str]:
@@ -198,11 +183,8 @@ _RETRY_NOTE = (
 
 def _parse_grade(raw: str) -> Dict[str, Any]:
     """Parse and validate the grader's JSON reply; raise ValueError if unusable."""
-    try:
-        data = json.loads(_extract_json(raw))
-    except json.JSONDecodeError as exc:
-        raise ValueError("reply is not JSON") from exc
-    if not isinstance(data, dict):
+    data = extract_json_object(raw)
+    if data is None:
         raise ValueError("reply is not a JSON object")
     score = data.get("score_0_5")
     if isinstance(score, bool) or not isinstance(score, (int, float)):
@@ -240,7 +222,7 @@ async def grade_answer(
         atomic_facts=atomic_facts,
     )
 
-    client = _get_grader_client()
+    client = create_client()
     data: Optional[Dict[str, Any]] = None
     for attempt in range(MAX_GRADING_ATTEMPTS):
         try:
