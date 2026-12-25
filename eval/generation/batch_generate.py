@@ -14,9 +14,9 @@ from src.llm.client import create_client
 from src.rag.index import ChunkRecord, load_chunks
 
 from .chunk_selector import select_chunks_for_generation
-from .generate_qa import generate_questions_batch
+from .generate_qa import _infer_subject, generate_questions_batch
 
-ROOT = Path(__file__).resolve().parents[3]
+ROOT = Path(__file__).resolve().parents[2]
 OUTPUT_DIR = ROOT / "eval" / "generation" / "output"
 
 
@@ -54,40 +54,13 @@ def filter_chunks_for_generation(
             continue
 
         if subject:
-            inferred = chunk.subject or _infer_subject_simple(chunk)
+            inferred = chunk.subject or _infer_subject(chunk)
             if inferred != subject:
                 continue
 
         filtered.append(chunk)
 
     return filtered
-
-
-def _infer_subject_simple(chunk: ChunkRecord) -> str:
-    """Simple subject inference."""
-    from .generate_qa import _infer_subject
-
-    return _infer_subject(chunk)
-
-
-def load_processed_chunk_ids(checkpoint_path: Path) -> set[str]:
-    """Load set of chunk IDs that already have questions in the checkpoint (for resume)."""
-    if not checkpoint_path.exists():
-        return set()
-    seen: set[str] = set()
-    with checkpoint_path.open("r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#"):
-                continue
-            try:
-                q = json.loads(line)
-                cid = q.get("source_chunk_id")
-                if cid:
-                    seen.add(cid)
-            except json.JSONDecodeError:
-                continue
-    return seen
 
 
 def load_existing_questions(checkpoint_path: Path) -> List[dict]:
@@ -208,7 +181,7 @@ def main() -> None:
     print("Loading chunks...")
     all_chunks = load_chunks(subject=args.subject)
 
-    print(f"Filtering chunks...")
+    print("Filtering chunks...")
     filtered_chunks = filter_chunks_for_generation(
         all_chunks,
         subject=args.subject,
@@ -220,18 +193,16 @@ def main() -> None:
         return
 
     # Resume: skip chunks already in checkpoint (unless --reset)
-    processed_ids: set[str] = set()
-    if not args.reset and args.checkpoint.exists():
-        processed_ids = load_processed_chunk_ids(args.checkpoint)
-        if processed_ids:
-            before = len(filtered_chunks)
-            filtered_chunks = [c for c in filtered_chunks if c.id not in processed_ids]
-            print(
-                f"Resuming: {len(processed_ids)} chunks already in checkpoint, {len(filtered_chunks)} remaining"
-            )
-            if not filtered_chunks:
-                print("Nothing left to process. Use --reset to start over.")
-                return
+    all_questions = load_existing_questions(args.checkpoint)
+    processed_ids = {q.get("source_chunk_id") for q in all_questions}
+    if processed_ids:
+        filtered_chunks = [c for c in filtered_chunks if c.id not in processed_ids]
+        print(
+            f"Resuming: {len(processed_ids)} chunks already in checkpoint, {len(filtered_chunks)} remaining"
+        )
+        if not filtered_chunks:
+            print("Nothing left to process. Use --reset to start over.")
+            return
 
     # Apply scoring and topic-diverse selection.
     target_count = args.max_chunks or len(filtered_chunks)
@@ -265,9 +236,7 @@ def main() -> None:
         )
     except Exception as e:
         print(f"Error initializing client: {e}")
-        print("\nMake sure openai is installed: uv pip install openai")
         print("\nSet API key (Z.AI/GLM): LLM_BASE_URL, LLM_API_KEY, LLM_MODEL in .env")
-        print("  Set LLM_API_KEY and LLM_BASE_URL for Z.AI/GLM.")
         return
 
     print("\nGenerating questions...")
@@ -276,11 +245,6 @@ def main() -> None:
     if args.quality_mode in {"llm_hybrid", "llm_only"}:
         print(f"LLM rewrite: {'disabled' if args.no_llm_rewrite else 'enabled'}")
 
-    all_questions: List[dict] = (
-        load_existing_questions(args.checkpoint)
-        if (args.checkpoint.exists() and not args.reset)
-        else []
-    )
     processed_this_run = 0
 
     for i in range(0, len(filtered_chunks), args.batch_size):
@@ -298,6 +262,7 @@ def main() -> None:
                 min_score=args.min_score,
                 quality_mode=args.quality_mode,
                 llm_allow_rewrite=not args.no_llm_rewrite,
+                corpus=all_chunks,
             )
             all_questions.extend(batch_questions)
             processed_this_run += len(batch)
@@ -307,7 +272,7 @@ def main() -> None:
             )
             if len(batch_questions) == 0:
                 print(
-                    f"  Warning: No questions generated. Check LLM responses and parsing logic."
+                    "  Warning: No questions generated. Check LLM responses and parsing logic."
                 )
 
             save_checkpoint(args.checkpoint, all_questions)
@@ -328,7 +293,7 @@ def main() -> None:
             continue
 
     print("\n" + "=" * 60)
-    print(f"Generation complete!")
+    print("Generation complete!")
     print(f"  Processed this run: {processed_this_run} chunks")
     print(f"  Total questions in checkpoint: {len(all_questions)}")
     print(f"  Output: {args.checkpoint}")

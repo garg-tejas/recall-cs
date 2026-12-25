@@ -1,6 +1,18 @@
 from __future__ import annotations
 
-from eval.generation.generate_qa import generate_questions_from_chunk
+import json
+import sys
+
+import pytest
+
+from eval.dataset import build_questions
+from eval.generation import score_questions
+from eval.generation.batch_generate import OUTPUT_DIR
+from eval.generation.generate_qa import (
+    book_neighbours,
+    generate_questions_from_chunk,
+    parse_llm_response,
+)
 from eval.generation.llm_review import review_questions_with_llm
 from src.rag.index import ChunkRecord
 
@@ -165,3 +177,85 @@ def test_generate_questions_from_chunk_llm_only_uses_second_pass() -> None:
     assert result[0]["quality_score"] >= 70
     assert result[0]["query"].lower().startswith("how does packet switching")
 
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        '[{"query": "a [b]?"}, {"query": "c"}]',
+        '```json\n[{"query": "a [b]?"}, {"query": "c"}]\n```',
+        'Here you go: {"questions": [{"query": "a [b]?"}, {"query": "c"}]} Done.',
+        '```\n{"questions": [{"query": "a [b]?"}, {"query": "c"}]}\n```',
+    ],
+)
+def test_parse_llm_response_reads_objects_and_bare_arrays(reply) -> None:
+    assert [q["query"] for q in parse_llm_response(reply)] == ["a [b]?", "c"]
+
+
+@pytest.mark.parametrize("reply", ["", "no json", "[]", '{"a": 1}', '{"questions": []}'])
+def test_parse_llm_response_without_questions(reply) -> None:
+    assert parse_llm_response(reply) == []
+
+
+def test_neighbours_come_from_the_same_book() -> None:
+    corpus = [
+        ChunkRecord(id=i, book_id=b, header_path="h", chunk_type="section", key_terms=[], text="t")
+        for i, b in (("a1", "a"), ("a2", "a"), ("b1", "b"))
+    ]
+    found = {
+        key: tuple(c.id if c else None for c in pair)
+        for key, pair in book_neighbours(corpus).items()
+    }
+    assert found == {"a1": (None, "a2"), "a2": ("a1", None), "b1": (None, None)}
+
+
+def test_generated_questions_are_saved_inside_the_repository() -> None:
+    assert (OUTPUT_DIR.parent / "batch_generate.py").exists()
+
+
+def _score(monkeypatch, tmp_path, rows: list[dict], responses: list[str]) -> list[str]:
+    """Run the scoring CLI on `rows`; return the accepted queries."""
+    source = tmp_path / "q.jsonl"
+    source.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    client = FakeLLMClient(responses)
+    client.model_name, client.base_url = "fake", "fake"
+    monkeypatch.setattr(score_questions, "create_client", lambda **_: client)
+    monkeypatch.setattr(sys, "argv", ["score", str(source), "--batch-size", "1"])
+    score_questions.main()
+    return [r["query"] for r in score_questions._load_jsonl(tmp_path / "q.scored.jsonl")]
+
+
+def test_scoring_retries_failed_batches_and_never_reuses_another_questions_score(
+    monkeypatch, tmp_path
+) -> None:
+    def row(name: str) -> dict:
+        return {
+            "query": f"Why does {name} improve link utilization under bursty traffic?",
+            "answer": f"Because {name} shares capacity among flows instead of reserving it for idle senders.",
+            "question_type": "comparative",
+            "difficulty": "medium",
+            "atomic_facts": ["capacity is shared", "idle senders reserve nothing"],
+        }
+
+    keep = '{"results": [{"index": 0, "decision": "keep", "score": 96}]}'
+    a, b, c = row("a"), row("b"), row("c")
+
+    # b gets no usable reply on either attempt.
+    assert _score(monkeypatch, tmp_path, [a, b], [keep, "oops", ""]) == [a["query"]]
+    # A rerun asks for b only.
+    assert _score(monkeypatch, tmp_path, [a, b], [keep]) == [a["query"], b["query"]]
+    # A regenerated file with another question in first place asks for that question.
+    assert _score(monkeypatch, tmp_path, [c, a, b], [""]) == [a["query"], b["query"]]
+
+
+def test_import_keeps_the_source_chunk_as_the_label(monkeypatch, tmp_path) -> None:
+    dataset = tmp_path / "questions.jsonl"
+    monkeypatch.setattr(build_questions, "QUESTIONS_PATH", dataset)
+    monkeypatch.setattr(build_questions, "load_questions", lambda: [])
+    source = tmp_path / "generated.jsonl"
+    source.write_text(json.dumps({"query": "q", "source_chunk_id": "c1", "source_subject": "cn"}))
+
+    build_questions.import_from_llm(source)
+
+    [saved] = score_questions._load_jsonl(dataset)
+    assert saved["supporting_chunk_ids"] == ["c1"] and saved["subject"] == "cn"

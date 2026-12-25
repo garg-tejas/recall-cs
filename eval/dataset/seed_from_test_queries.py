@@ -1,5 +1,5 @@
 """
-Helper script to generate initial seed questions from test_queries.py.
+Write draft seed questions to eval/dataset/questions.jsonl.
 
 This creates a starting point for questions.jsonl. You should manually review
 and add ground truth answers, then use build_questions.py to link chunks.
@@ -10,14 +10,11 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
-from eval.runners.test_queries import TEST_QUERIES
-
 ROOT = Path(__file__).resolve().parents[2]
 QUESTIONS_PATH = ROOT / "eval" / "dataset" / "questions.jsonl"
 
 
-# Mapping from test queries to initial seed questions
-# These are placeholders - you'll need to add actual ground truth answers
+# Placeholders: you'll need to add actual ground truth answers
 SEED_QUESTIONS = [
     {
         "id": "q_001",

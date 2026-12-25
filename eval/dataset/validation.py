@@ -25,7 +25,6 @@ PLACEHOLDER = re.compile(
 
 class DatasetValidationError(ValueError):
     def __init__(self, issues: list[str]):
-        self.issues = issues
         shown = issues[:20]
         remaining = f"\n... and {len(issues) - 20} more issues" if len(issues) > 20 else ""
         super().__init__("Dataset is not evaluation-ready:\n" + "\n".join(f"- {issue}" for issue in shown) + remaining)

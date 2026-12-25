@@ -11,7 +11,7 @@ from unittest.mock import Mock, patch
 from eval.dataset.validation import DatasetValidationError, load_questions, validate_questions
 from eval.dataset.build_questions import validate_dataset
 from eval.runners.run_question_eval import compute_retrieval_metrics, evaluate_question, main
-from eval.runners.test_queries import get_test_queries
+from eval.runners.test_queries import TEST_QUERIES
 
 
 def question(**overrides):
@@ -87,7 +87,7 @@ class DatasetValidationTests(unittest.TestCase):
         searcher.search_raw.assert_not_called()
 
     def test_metadata_only_smoke_fixtures_keep_their_own_schema(self):
-        fixtures = get_test_queries()
+        fixtures = TEST_QUERIES
         self.assertTrue(fixtures)
         self.assertFalse(hasattr(fixtures[0], "answer"))
 

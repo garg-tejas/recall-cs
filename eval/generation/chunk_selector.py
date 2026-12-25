@@ -115,13 +115,11 @@ def select_chunks_for_generation(
     if not chunks or target_count <= 0:
         return []
 
-    # Score and group by topic.
     groups: Dict[str, List[tuple[ChunkRecord, float]]] = defaultdict(list)
     for ch in chunks:
         s = score_chunk_qa_potential(ch)
         groups[_topic_key(ch)].append((ch, s))
 
-    # Sort each group by score descending.
     for key in groups:
         groups[key].sort(key=lambda cs: cs[1], reverse=True)
 

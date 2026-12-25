@@ -6,9 +6,10 @@ from __future__ import annotations
 
 import json
 import re
-from typing import Dict, List, Literal, Optional
+from typing import Dict, List, Literal, Optional, Tuple
 
 from src.llm.client import LLMClient
+from src.rag.context_window import build_book_index
 from src.rag.index import ChunkRecord
 from src.skills.interview_quality import assess_interview_quality
 from .llm_review import review_questions_with_llm
@@ -20,45 +21,19 @@ QualityMode = Literal["deterministic", "llm_hybrid", "llm_only"]
 
 def parse_llm_response(response: str) -> List[Dict]:
     """
-    Parse LLM response into structured question objects.
-    
-    Handles various response formats (JSON, markdown code blocks, etc.)
+    Questions from a reply: a {"questions": [...]} object or a bare array of objects,
+    with or without a markdown fence or text around it.
     """
-    if not response or not response.strip():
-        return []
-
-    original_response = response
-    
-    # Try to extract JSON from markdown code blocks
-    json_match = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", response, re.DOTALL)
-    if json_match:
-        response = json_match.group(1)
-
-    # Try to find JSON object with "questions" key
-    if '"questions"' not in response:
-        json_match = re.search(r"\{.*\"questions\".*?\}", original_response, re.DOTALL)
-        if json_match:
-            response = json_match.group(0)
-
-    # Try to find any JSON object
-    if not response.startswith("{"):
-        json_match = re.search(r"\{.*\}", original_response, re.DOTALL)
-        if json_match:
-            response = json_match.group(0)
-
-    try:
-        data = json.loads(response)
-        if "questions" in data:
-            questions = data["questions"]
-            if isinstance(questions, list) and len(questions) > 0:
-                return questions
-        elif isinstance(data, list):
-            return data
-        else:
-            return []
-    except json.JSONDecodeError as e:
-        # Debug: log parsing failure
-        return []
+    decoder = json.JSONDecoder()
+    for start in re.finditer(r"[\[{]", response or ""):
+        try:
+            data, _end = decoder.raw_decode(response, start.start())
+        except json.JSONDecodeError:
+            continue
+        questions = data.get("questions") if isinstance(data, dict) else data
+        if isinstance(questions, list) and any(isinstance(q, dict) for q in questions):
+            return [q for q in questions if isinstance(q, dict)]
+    return []
 
 
 def generate_questions_from_chunk(
@@ -152,33 +127,26 @@ def generate_questions_from_chunk(
                     # Structural sanity gate (keyword-agnostic).
                     structural_quality = assess_interview_quality(
                         q,
-                        chunk=chunk,
                         min_score=0,
                     )
                     q["structural_quality_score"] = structural_quality.score
                     if structural_quality.reasons:
                         q["structural_quality_reasons"] = structural_quality.reasons
 
-                    llm_score = q.get("llm_interview_score")
-                    llm_score_int: Optional[int] = None
-                    if llm_score is not None:
-                        try:
-                            llm_score_int = max(0, min(100, int(llm_score)))
-                        except (TypeError, ValueError):
-                            llm_score_int = None
+                    llm_score: Optional[int] = q.get("llm_interview_score")
 
                     # Final score composition by mode.
                     if quality_mode == "llm_only":
-                        effective_score = llm_score_int if llm_score_int is not None else 0
+                        effective_score = llm_score or 0
                         keep = (
                             q.get("llm_review_decision") in {"keep", "rewrite"}
                             and effective_score >= min_score
                             and structural_quality.score >= 55
                         )
-                    elif quality_mode == "llm_hybrid" and llm_score_int is not None:
+                    elif quality_mode == "llm_hybrid" and llm_score is not None:
                         effective_score = round(
                             0.35 * q["placement_interview_score"]
-                            + 0.65 * llm_score_int
+                            + 0.65 * llm_score
                         )
                         keep = (
                             effective_score >= min_score
@@ -198,7 +166,6 @@ def generate_questions_from_chunk(
                         kept.append(q)
                 return kept
             else:
-                # Debug: show response snippet if parsing failed
                 if attempt == max_retries - 1:
                     response_preview = response[:200] if response else "(empty)"
                     print(f"Warning: Failed to parse questions from chunk {chunk.id}. Response preview: {response_preview}...")
@@ -212,9 +179,7 @@ def generate_questions_from_chunk(
 
 
 def _infer_subject(chunk: ChunkRecord) -> str:
-    """Subject from chunk tag or inferred from metadata."""
-    if getattr(chunk, "subject", None) and chunk.subject:
-        return chunk.subject
+    """Subject guessed from the text of a chunk that has none."""
     header_lower = chunk.header_path.lower()
     text_lower = chunk.text[:500].lower()
 
@@ -228,13 +193,18 @@ def _infer_subject(chunk: ChunkRecord) -> str:
     if any(term in header_lower or term in text_lower for term in cn_terms):
         return "cn"
 
-    # OS keywords (default)
-    os_terms = ["process", "thread", "scheduling", "memory", "deadlock", "virtual memory", "operating system"]
-    if any(term in header_lower or term in text_lower for term in os_terms):
-        return "os"
-
-    # Default to os if unclear
     return "os"
+
+
+def book_neighbours(
+    corpus: List[ChunkRecord],
+) -> Dict[str, Tuple[Optional[ChunkRecord], Optional[ChunkRecord]]]:
+    """The previous and next chunk in the same book, by chunk id."""
+    out = {}
+    for book in build_book_index(corpus).values():
+        for before, chunk, after in zip([None, *book], book, [*book[1:], None]):
+            out[chunk.id] = (before, after)
+    return out
 
 
 def generate_questions_batch(
@@ -244,27 +214,20 @@ def generate_questions_batch(
     min_score: int = 70,
     quality_mode: QualityMode = "llm_hybrid",
     llm_allow_rewrite: bool = True,
+    *,
+    corpus: List[ChunkRecord],
 ) -> List[Dict]:
     """
     Generate questions from multiple chunks in batch.
-    
-    Args:
-        chunks: List of chunks to process
-        llm_client: Initialized LLMClient
-        questions_per_chunk: Number of questions per chunk
-        min_score: Minimum quality score (0-100) to keep questions.
-        quality_mode: Quality filtering strategy.
-        llm_allow_rewrite: Whether LLM reviewer can rewrite borderline questions.
-    
-    Returns:
-        Flat list of generated questions (only those with placement_interview_score >= min_score).
+
+    `corpus` supplies each chunk's neighbours in its book as context. `min_score` (0-100)
+    applies to the composed quality score.
     """
     all_questions: List[Dict] = []
+    neighbours = book_neighbours(corpus)
 
     for idx, chunk in enumerate(chunks):
-        prev_chunk = chunks[idx - 1] if idx > 0 else None
-        next_chunk = chunks[idx + 1] if idx + 1 < len(chunks) else None
-
+        prev_chunk, next_chunk = neighbours.get(chunk.id, (None, None))
         print(f"    Processing chunk {idx + 1}/{len(chunks)}: {chunk.id[:20]}...")
         questions = generate_questions_from_chunk(
             chunk,
@@ -279,7 +242,7 @@ def generate_questions_batch(
         if questions:
             print(f"      Generated {len(questions)} questions")
         else:
-            print(f"      No questions generated")
+            print("      No questions generated")
         all_questions.extend(questions)
 
     return all_questions

@@ -12,13 +12,11 @@ from __future__ import annotations
 import argparse
 import json
 from pathlib import Path
-from typing import List, Dict, Any, Optional
+from typing import List, Dict, Any
 
 from eval.dataset.validation import (
     DatasetValidationError, QUESTIONS_PATH, load_questions as _load_questions, validate_questions,
 )
-
-ROOT = Path(__file__).resolve().parents[2]
 
 
 def load_questions(path: Path = QUESTIONS_PATH) -> List[Dict[str, Any]]:
@@ -177,25 +175,22 @@ def import_from_llm(input_file: Path, auto_link: bool = False) -> None:
 
     print(f"Loaded {len(generated_questions)} generated questions")
 
-    # Load existing questions
     existing_questions = load_questions()
     existing_ids = {q["id"] for q in existing_questions}
 
-    # Initialize searcher if auto-linking
     searcher = None
     if auto_link:
         print("Initializing searcher for auto-linking...")
+        from eval.generation.validate_qa import auto_link_chunks
         from src.rag import HybridSearcher, load_chunks
 
         chunks = load_chunks()
         searcher = HybridSearcher.from_chunks(chunks, use_reranker=True)
 
-    # Convert to questions.jsonl format
     imported_count = 0
     skipped_count = 0
 
     for gen_q in generated_questions:
-        # Generate unique ID if not present
         if "id" not in gen_q:
             base_id = f"q_{len(existing_questions) + imported_count + 1:03d}"
             counter = 1
@@ -205,24 +200,19 @@ def import_from_llm(input_file: Path, auto_link: bool = False) -> None:
                 counter += 1
             gen_q["id"] = q_id
 
-        # Skip if ID already exists
         if gen_q["id"] in existing_ids:
             skipped_count += 1
             continue
 
-        # Ensure required fields
         if "subject" not in gen_q:
             gen_q["subject"] = gen_q.get("source_subject", "os")
 
-        # Auto-link chunks if requested
-        if auto_link and searcher:
-            if "supporting_chunk_ids" not in gen_q or not gen_q["supporting_chunk_ids"]:
-                query = gen_q.get("query", "")
-                if query:
-                    results = searcher.search_raw(query, top_k=3)
-                    gen_q["supporting_chunk_ids"] = [chunk.id for chunk, _score in results]
+        if not gen_q.get("supporting_chunk_ids"):
+            if auto_link:
+                gen_q["supporting_chunk_ids"] = auto_link_chunks(gen_q, searcher)
+            elif gen_q.get("source_chunk_id"):
+                gen_q["supporting_chunk_ids"] = [gen_q["source_chunk_id"]]
 
-        # Remove LLM-specific metadata
         for key in ["source_chunk_id", "source_header", "source_subject"]:
             gen_q.pop(key, None)
 
@@ -230,9 +220,8 @@ def import_from_llm(input_file: Path, auto_link: bool = False) -> None:
         existing_ids.add(gen_q["id"])
         imported_count += 1
 
-    # Save
     save_questions(existing_questions)
-    print(f"\nImport complete:")
+    print("\nImport complete:")
     print(f"  Imported: {imported_count}")
     print(f"  Skipped (duplicates): {skipped_count}")
     print(f"  Total questions: {len(existing_questions)}")

@@ -10,6 +10,7 @@ Designed for large sets (~9k rows):
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import time
 from pathlib import Path
@@ -18,14 +19,12 @@ from typing import Dict, List
 from src.llm.client import create_client
 
 from src.skills.interview_quality import assess_interview_quality
-from .llm_review import LLMBatchScoreOutcome, score_questions_batch_with_llm
+from .llm_review import score_questions_batch_with_llm
 
 
-def _truncate_error(error: Exception, max_len: int = 240) -> str:
-    text = f"{type(error).__name__}: {error}"
-    if len(text) <= max_len:
-        return text
-    return text[: max_len - 3] + "..."
+def _input_key(row: dict) -> str:
+    """Identifies an input row by content, so a checkpoint never answers for another question."""
+    return hashlib.sha256(json.dumps(row, sort_keys=True).encode()).hexdigest()
 
 
 def _load_jsonl(path: Path) -> List[dict]:
@@ -42,23 +41,10 @@ def _load_jsonl(path: Path) -> List[dict]:
     return rows
 
 
-def _load_checkpoint(path: Path) -> Dict[int, dict]:
+def _load_checkpoint(path: Path) -> Dict[str, dict]:
     if not path.exists():
         return {}
-    seen: Dict[int, dict] = {}
-    with path.open("r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line or line.startswith("#") or line.startswith("//"):
-                continue
-            try:
-                row = json.loads(line)
-            except json.JSONDecodeError:
-                continue
-            idx = row.get("_row_index")
-            if isinstance(idx, int):
-                seen[idx] = row
-    return seen
+    return {row["_input_key"]: row for row in _load_jsonl(path) if "_input_key" in row}
 
 
 def _append_checkpoint(path: Path, rows: List[dict]) -> None:
@@ -75,18 +61,8 @@ def _finalize_row(row: dict) -> dict:
     if structural.reasons:
         row["structural_quality_reasons"] = structural.reasons
 
-    llm_score_raw = row.get("llm_interview_score")
-    if llm_score_raw is not None:
-        try:
-            llm_score_int = int(llm_score_raw)
-        except (TypeError, ValueError):
-            llm_score_int = 0
-    else:
-        llm_score_int = 0
-    llm_score_int = max(0, min(100, llm_score_int))
-
     # LLM is primary; structure only guards malformed entries.
-    row["quality_score"] = round(0.9 * llm_score_int + 0.1 * structural.score)
+    row["quality_score"] = round(0.9 * row["llm_interview_score"] + 0.1 * structural.score)
     return row
 
 
@@ -132,16 +108,7 @@ def _build_batches(
 
 
 def _should_keep(row: dict, min_quality_score: int) -> bool:
-    decision = str(row.get("llm_review_decision") or "").strip().lower()
-    score_raw = row.get("quality_score")
-    if score_raw is not None:
-        try:
-            score_int = int(score_raw)
-        except (TypeError, ValueError):
-            score_int = 0
-    else:
-        score_int = 0
-    return decision in {"keep", "rewrite"} and score_int >= min_quality_score
+    return row["llm_review_decision"] != "reject" and row["quality_score"] >= min_quality_score
 
 
 def _count_missing_required(rows: List[dict], required: List[str]) -> Dict[str, int]:
@@ -272,22 +239,13 @@ def main() -> None:
         print("No questions found.")
         return
 
-    # Assign stable row indexes for checkpoint/resume.
-    indexed_questions: List[dict] = []
-    for i, q in enumerate(questions):
-        qq = dict(q)
-        qq["_row_index"] = i
-        indexed_questions.append(qq)
+    questions = [{**q, "_input_key": _input_key(q)} for q in questions]
 
     if args.subject:
-        before = len(indexed_questions)
-        indexed_questions = [
-            q for q in indexed_questions if q.get("source_subject") == args.subject
-        ]
-        print(
-            f"Subject filter {args.subject}: {len(indexed_questions)} / {before} questions kept"
-        )
-        if not indexed_questions:
+        before = len(questions)
+        questions = [q for q in questions if q.get("source_subject") == args.subject]
+        print(f"Subject filter {args.subject}: {len(questions)} / {before} questions kept")
+        if not questions:
             print("No questions to score after subject filter.")
             return
 
@@ -310,14 +268,14 @@ def main() -> None:
         print("Rewrite mode: enabled")
 
     # Resume state.
-    scored_by_index = _load_checkpoint(checkpoint_path)
-    if scored_by_index:
-        print(f"Loaded {len(scored_by_index)} scored rows from checkpoint")
+    scored_by_key = _load_checkpoint(checkpoint_path)
+    if scored_by_key:
+        print(f"Loaded {len(scored_by_key)} scored rows from checkpoint")
     else:
         print("No existing checkpoint rows found")
 
-    pending = [q for q in indexed_questions if q["_row_index"] not in scored_by_index]
-    print(f"Pending rows: {len(pending)} / {len(indexed_questions)}")
+    pending = [q for q in questions if q["_input_key"] not in scored_by_key]
+    print(f"Pending rows: {len(pending)} / {len(questions)}")
 
     pending_batches = _build_batches(
         pending,
@@ -335,51 +293,22 @@ def main() -> None:
         batch_no = processed_batches + 1
         total_batches = len(pending_batches)
         print(f"Scoring batch {batch_no}/{total_batches} ({len(batch)} rows)...")
-        try:
-            outcome = score_questions_batch_with_llm(
+        scored = [
+            _finalize_row(row)
+            for row in score_questions_batch_with_llm(
                 questions=batch,
                 llm_client=llm_client,
                 min_score=args.min_quality_score,
                 allow_rewrite=args.allow_rewrite,
                 max_retries=2,
             )
-        except Exception as e:
-            print(
-                f"Warning: batch {batch_no} crashed; marking rows rejected and continuing. "
-                f"Error: {_truncate_error(e)}"
-            )
-            fallback_rows: List[dict] = []
-            for row in batch:
-                failed = dict(row)
-                failed["llm_review_decision"] = "reject"
-                failed["llm_interview_score"] = 0
-                failed["llm_interview_reasons"] = [
-                    f"Batch exception: {_truncate_error(e)}"
-                ]
-                failed["quality_score"] = 0
-                fallback_rows.append(failed)
-            outcome = LLMBatchScoreOutcome(
-                success=False,
-                scored=fallback_rows,
-                failed_indexes=list(range(len(batch))),
-            )
-        finalized_batch: List[dict] = []
-        for row in outcome.scored:
-            finalized = _finalize_row(row)
-            finalized_batch.append(finalized)
-            idx = finalized.get("_row_index")
-            if isinstance(idx, int):
-                scored_by_index[idx] = finalized
-
-        _append_checkpoint(checkpoint_path, finalized_batch)
+        ]
+        scored_by_key.update((row["_input_key"], row) for row in scored)
+        _append_checkpoint(checkpoint_path, scored)
         processed_batches += 1
 
-        if outcome.failed_indexes:
-            print(
-                f"  Warning: {len(outcome.failed_indexes)} rows had missing/failed LLM results in this batch"
-            )
-        if not outcome.success:
-            print("  Warning: batch completed with LLM failure fallback rows")
+        if len(scored) < len(batch):
+            print(f"  Warning: {len(batch) - len(scored)} rows got no LLM result; rerun to retry them")
 
         if processed_batches < len(pending_batches):
             time.sleep(max(0.0, args.batch_delay))
@@ -387,22 +316,24 @@ def main() -> None:
     # Reassemble in original order for selected scope.
     scored_rows: List[dict] = []
     missing_after_run = 0
-    for q in indexed_questions:
-        idx = q["_row_index"]
-        row = scored_by_index.get(idx)
+    for q in questions:
+        row = scored_by_key.get(q["_input_key"])
         if row is None:
             missing_after_run += 1
-            fallback = dict(q)
-            fallback["llm_review_decision"] = "reject"
-            fallback["llm_interview_score"] = 0
-            fallback["llm_interview_reasons"] = ["not scored in current run"]
-            fallback = _finalize_row(fallback)
-            row = fallback
+            row = _finalize_row(
+                {
+                    **q,
+                    "llm_review_decision": "reject",
+                    "llm_interview_score": 0,
+                    "llm_interview_reasons": ["not scored in current run"],
+                }
+            )
         scored_rows.append(row)
 
     if missing_after_run:
         print(
-            f"Warning: {missing_after_run} rows were not scored and were marked rejected."
+            f"Warning: {missing_after_run} rows were not scored and are in the rejected file. "
+            "Run the same command again to score them."
         )
 
     accepted: List[dict] = []
@@ -426,7 +357,7 @@ def main() -> None:
         )
 
     def _clean(row: dict) -> dict:
-        return {k: v for k, v in row.items() if k != "_row_index"}
+        return {k: v for k, v in row.items() if k != "_input_key"}
 
     output_path.parent.mkdir(parents=True, exist_ok=True)
     with output_path.open("w", encoding="utf-8") as f:

@@ -9,13 +9,16 @@ import json
 from pathlib import Path
 from typing import Dict, List, Optional, Set
 
-from src.skills.interview_quality import assess_interview_quality
+from src.skills.interview_quality import (
+    VALID_DIFFICULTY,
+    VALID_QUESTION_TYPES,
+    assess_interview_quality,
+)
 from src.rag import HybridSearcher, load_chunks
 
 
 def validate_question(
     question: Dict,
-    chunk_id: Optional[str] = None,
     min_interview_score: int = 70,
     require_llm_score: bool = True,
 ) -> tuple[bool, List[str]]:
@@ -28,44 +31,33 @@ def validate_question(
     errors = []
     required_fields = ["query", "answer", "question_type", "difficulty"]
 
-    # Check required fields
     for field in required_fields:
         if field not in question or not question[field]:
             errors.append(f"Missing or empty '{field}'")
 
-    # Validate question_type
-    valid_types = {"definition", "procedural", "comparative", "factual"}
-    if question.get("question_type") not in valid_types:
+    if question.get("question_type") not in VALID_QUESTION_TYPES:
         errors.append(f"Invalid question_type: {question.get('question_type')}")
 
-    # Validate difficulty
-    valid_difficulties = {"easy", "medium", "hard"}
-    if question.get("difficulty") not in valid_difficulties:
+    if question.get("difficulty") not in VALID_DIFFICULTY:
         errors.append(f"Invalid difficulty: {question.get('difficulty')}")
 
-    # Check answer length
     answer = question.get("answer", "")
     if len(answer) < 50:
         errors.append(f"Answer too short ({len(answer)} chars, min 50)")
     if len(answer) > 1000:
         errors.append(f"Answer too long ({len(answer)} chars, max 1000)")
 
-    # Check query quality
     query = question.get("query", "")
     if len(query) < 10:
         errors.append(f"Query too short ({len(query)} chars)")
-    if query.lower().startswith("generate") or "generate" in query.lower():
+    if query.lower().startswith("generate "):
         errors.append("Query appears to be a generation instruction, not a real question")
 
-    # Check atomic_facts
     atomic_facts = question.get("atomic_facts", [])
     if not atomic_facts or len(atomic_facts) < 2:
         errors.append("Need at least 2 atomic_facts")
 
     # Structural quality gate (keyword-agnostic).
-    if chunk_id and not question.get("source_chunk_id"):
-        question["source_chunk_id"] = chunk_id
-
     structural = assess_interview_quality(question, min_score=0)
     question["structural_quality_score"] = structural.score
     if structural.reasons:
@@ -110,8 +102,7 @@ def deduplicate_questions(questions: List[Dict], similarity_threshold: float = 0
     """
     Remove duplicate or very similar questions.
     
-    Uses simple string similarity (Jaccard on words) for now.
-    Can be upgraded to embedding-based similarity later.
+    Similarity is Jaccard over words.
     """
     def _word_set(text: str) -> Set[str]:
         return set(text.lower().split())
@@ -131,11 +122,9 @@ def deduplicate_questions(questions: List[Dict], similarity_threshold: float = 0
     for q in questions:
         query = q.get("query", "").lower().strip()
 
-        # Check for exact duplicates
         if query in seen_queries:
             continue
 
-        # Check for similar queries
         is_duplicate = False
         for seen_query in seen_queries:
             similarity = _jaccard_similarity(query, seen_query)
@@ -200,7 +189,6 @@ def validate_and_filter(
         )
         
         if is_valid:
-            # Auto-link chunks if requested
             if auto_link and searcher:
                 if "supporting_chunk_ids" not in q or not q["supporting_chunk_ids"]:
                     q["supporting_chunk_ids"] = auto_link_chunks(q, searcher)
@@ -210,7 +198,6 @@ def validate_and_filter(
             q["_validation_errors"] = errors
             invalid.append(q)
 
-    # Deduplicate valid questions
     if deduplicate:
         valid = deduplicate_questions(valid)
 
@@ -260,7 +247,6 @@ def main() -> None:
         print(f"Error: Input file not found: {args.input_file}")
         return
 
-    # Load questions
     print(f"Loading questions from {args.input_file}...")
     questions = []
     with args.input_file.open("r", encoding="utf-8") as f:
@@ -284,7 +270,6 @@ def main() -> None:
         chunks = load_chunks()
         searcher = HybridSearcher.from_chunks(chunks, use_reranker=True)
 
-    # Validate and filter
     print("\nValidating questions...")
     valid, invalid = validate_and_filter(
         questions,
@@ -295,7 +280,7 @@ def main() -> None:
         require_llm_score=not args.allow_unscored,
     )
 
-    print(f"\nValidation results:")
+    print("\nValidation results:")
     print(f"  Valid: {len(valid)}")
     print(f"  Invalid: {len(invalid)}")
 
@@ -305,7 +290,6 @@ def main() -> None:
             print(f"  - {q.get('query', 'N/A')[:60]}...")
             print(f"    Errors: {', '.join(q.get('_validation_errors', []))}")
 
-    # Save validated questions
     output_path = args.output or args.input_file.with_suffix(".validated.jsonl")
     print(f"\nSaving validated questions to {output_path}...")
     

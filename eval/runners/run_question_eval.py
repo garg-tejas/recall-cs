@@ -24,8 +24,6 @@ from eval.dataset.validation import (
 if TYPE_CHECKING:
     from src.rag import HybridSearcher
 
-ROOT = Path(__file__).resolve().parents[2]
-
 
 def compute_retrieval_metrics(
     retrieved_chunk_ids: List[str],
@@ -84,11 +82,9 @@ def evaluate_question(
     query = question["query"]
     ground_truth_chunk_ids = question.get("supporting_chunk_ids", [])
     
-    # Run retrieval
     results = searcher.search_raw(query, top_k=top_k)
     retrieved_chunk_ids = [chunk.id for chunk, _score in results]
     
-    # Compute metrics
     metrics = compute_retrieval_metrics(
         retrieved_chunk_ids, ground_truth_chunk_ids, k=top_k
     )
@@ -135,7 +131,6 @@ def main(argv=None) -> None:
     if args.top_k < 1:
         parser.error("--top-k must be positive")
 
-    # Load questions
     try:
         questions = load_questions(args.questions_file or SILVER_PATH)
         if args.questions_file is None:
@@ -144,7 +139,6 @@ def main(argv=None) -> None:
     except DatasetValidationError as exc:
         parser.error(str(exc))
 
-    # Filter by subject if requested
     if args.subject:
         questions = [q for q in questions if q.get("subject") == args.subject]
     if args.questions_file is None and args.sample and args.sample < len(questions):
@@ -161,7 +155,6 @@ def main(argv=None) -> None:
     print(f"Evaluating {len(questions)} questions (top_k={args.top_k})...")
     print("=" * 60)
 
-    # Load searcher
     from src.rag import HybridSearcher, load_chunks
 
     chunks = load_chunks()
@@ -171,46 +164,35 @@ def main(argv=None) -> None:
         parser.error(str(exc))
     searcher = HybridSearcher.from_chunks(chunks, use_reranker=True)
 
-    # Evaluate each question
     all_results = []
     for question in questions:
         result = evaluate_question(question, searcher, top_k=args.top_k)
         all_results.append(result)
 
-        # Print per-question results
         print(f"\n[{result['question_id']}] {result['query']}")
         print(f"  Retrieved: {result['retrieved_count']} chunks")
         print(f"  Ground truth: {result['ground_truth_count']} chunks")
-        if result['ground_truth_count'] > 0:
-            print(f"  Precision@{args.top_k}: {result['metrics'][f'precision@{args.top_k}']:.3f}")
-            print(f"  Recall@{args.top_k}: {result['metrics'][f'recall@{args.top_k}']:.3f}")
-            print(f"  MRR: {result['metrics']['mrr']:.3f}")
-        else:
-            print("  (No ground truth chunks linked - skipping metrics)")
+        print(f"  Precision@{args.top_k}: {result['metrics'][f'precision@{args.top_k}']:.3f}")
+        print(f"  Recall@{args.top_k}: {result['metrics'][f'recall@{args.top_k}']:.3f}")
+        print(f"  MRR: {result['metrics']['mrr']:.3f}")
 
-    # Aggregate metrics
-    questions_with_gt = [r for r in all_results if r["ground_truth_count"] > 0]
-    if questions_with_gt:
-        avg_precision = sum(
-            r["metrics"][f"precision@{args.top_k}"] for r in questions_with_gt
-        ) / len(questions_with_gt)
-        avg_recall = sum(
-            r["metrics"][f"recall@{args.top_k}"] for r in questions_with_gt
-        ) / len(questions_with_gt)
-        avg_mrr = sum(r["metrics"]["mrr"] for r in questions_with_gt) / len(
-            questions_with_gt
-        )
+    avg_precision = sum(
+        r["metrics"][f"precision@{args.top_k}"] for r in all_results
+    ) / len(all_results)
+    avg_recall = sum(
+        r["metrics"][f"recall@{args.top_k}"] for r in all_results
+    ) / len(all_results)
+    avg_mrr = sum(r["metrics"]["mrr"] for r in all_results) / len(
+        all_results
+    )
 
-        print("\n" + "=" * 60)
-        print("AGGREGATED METRICS")
-        print("=" * 60)
-        print(f"Questions evaluated: {len(questions_with_gt)}/{len(all_results)}")
-        print(f"Avg Precision@{args.top_k}: {avg_precision:.3f}")
-        print(f"Avg Recall@{args.top_k}: {avg_recall:.3f}")
-        print(f"Avg MRR@{args.top_k}: {avg_mrr:.3f}")
-    else:
-        print("\nNo questions with ground truth chunks found.")
-        print("Link chunks using: uv run python -m eval.dataset.build_questions link <question_id>")
+    print("\n" + "=" * 60)
+    print("AGGREGATED METRICS")
+    print("=" * 60)
+    print(f"Questions evaluated: {len(all_results)}")
+    print(f"Avg Precision@{args.top_k}: {avg_precision:.3f}")
+    print(f"Avg Recall@{args.top_k}: {avg_recall:.3f}")
+    print(f"Avg MRR@{args.top_k}: {avg_mrr:.3f}")
 
 
 if __name__ == "__main__":

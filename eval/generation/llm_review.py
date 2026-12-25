@@ -8,17 +8,13 @@ for interview depth and can rewrite shallow prompts into stronger variants.
 from __future__ import annotations
 
 from dataclasses import dataclass
-import json
-import re
 from typing import Any, Dict, List
 
 from src.llm.client import LLMClient
+from src.llm.json_reply import extract_json_object
 from src.rag.index import ChunkRecord
+from src.skills.interview_quality import VALID_DIFFICULTY, VALID_QUESTION_TYPES
 from .prompts import build_bulk_qa_scoring_prompt, build_qa_review_prompt
-
-
-VALID_QUESTION_TYPES = {"definition", "procedural", "comparative", "factual"}
-VALID_DIFFICULTY = {"easy", "medium", "hard"}
 
 
 @dataclass
@@ -28,50 +24,10 @@ class LLMReviewOutcome:
     rejected: List[Dict[str, Any]]
 
 
-@dataclass
-class LLMBatchScoreOutcome:
-    success: bool
-    scored: List[Dict[str, Any]]
-    failed_indexes: List[int]
-
-
-def _truncate_error(error: Exception, max_len: int = 240) -> str:
-    text = f"{type(error).__name__}: {error}"
-    if len(text) <= max_len:
-        return text
-    return text[: max_len - 3] + "..."
-
-
-def _extract_json(response: str) -> Dict[str, Any] | None:
-    if not response or not response.strip():
-        return None
-
-    raw = response.strip()
-    candidates = [raw]
-
-    fenced = re.search(r"```(?:json)?\s*(\{.*\})\s*```", raw, re.DOTALL)
-    if fenced:
-        candidates.insert(0, fenced.group(1))
-
-    if not raw.startswith("{"):
-        generic = re.search(r"\{.*\}", raw, re.DOTALL)
-        if generic:
-            candidates.append(generic.group(0))
-
-    for cand in candidates:
-        try:
-            data = json.loads(cand)
-            if isinstance(data, dict):
-                return data
-        except json.JSONDecodeError:
-            continue
-    return None
-
-
 def _safe_int(value: Any, default: int = 0) -> int:
     try:
         return int(value)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):  # OverflowError: Infinity
         return default
 
 
@@ -101,6 +57,67 @@ def _coerce_rewrite(original: Dict[str, Any], revised: Dict[str, Any]) -> Dict[s
     return rewritten
 
 
+def _request_results(
+    llm_client: LLMClient, prompt: str, *, max_tokens: int, max_retries: int
+) -> Dict[int, Dict[str, Any]] | None:
+    """The reviewer's entry per question index, or None if no attempt gave a usable reply."""
+    for attempt in range(1, max_retries + 1):
+        raw = llm_client.generate_single(
+            prompt,
+            max_tokens=max_tokens,
+            temperature=0.1,
+            stop=["\n\n\n", "---"],
+        )
+        results = (extract_json_object(raw) or {}).get("results")
+        if isinstance(results, list):
+            return {
+                _safe_int(entry.get("index"), default=-1): entry
+                for entry in results
+                if isinstance(entry, dict)
+            }
+        print(f"Warning: LLM review gave no 'results' list (attempt {attempt}/{max_retries})")
+    return None
+
+
+def _apply_review(
+    original: Dict[str, Any], entry: Dict[str, Any], *, allow_rewrite: bool
+) -> Dict[str, Any]:
+    """The question with the reviewer's decision, score, reasons and any valid rewrite."""
+    decision = str(entry.get("decision") or "reject").strip().lower()
+    if decision not in {"keep", "rewrite", "reject"}:
+        decision = "reject"
+    reasons_raw = entry.get("reasons")
+    reasons = (
+        [str(x).strip() for x in reasons_raw if str(x).strip()]
+        if isinstance(reasons_raw, list)
+        else []
+    )
+
+    working = dict(original)
+    if decision == "rewrite":
+        revised = entry.get("revised")
+        rewritten = (
+            _coerce_rewrite(original, revised)
+            if allow_rewrite and isinstance(revised, dict)
+            else None
+        )
+        if rewritten is None:
+            decision = "reject"
+            reasons.append("rewrite payload missing, invalid or not allowed")
+        else:
+            working = rewritten
+
+    working["llm_review_decision"] = decision
+    working["llm_interview_score"] = max(0, min(100, _safe_int(entry.get("score"))))
+    if reasons:
+        working["llm_interview_reasons"] = reasons
+    return working
+
+
+def _payload(questions: List[Dict[str, Any]], *fields: str) -> List[Dict[str, Any]]:
+    return [{"index": i, **{f: q.get(f) for f in fields}} for i, q in enumerate(questions)]
+
+
 def review_questions_with_llm(
     *,
     questions: List[Dict[str, Any]],
@@ -118,117 +135,30 @@ def review_questions_with_llm(
     if not questions:
         return LLMReviewOutcome(success=True, accepted=[], rejected=[])
 
-    review_payload: List[Dict[str, Any]] = []
-    for i, q in enumerate(questions):
-        review_payload.append(
-            {
-                "index": i,
-                "query": q.get("query"),
-                "question_type": q.get("question_type"),
-                "difficulty": q.get("difficulty"),
-                "source_header": q.get("source_header"),
-            }
-        )
-
     prompt = build_qa_review_prompt(
         chunk=chunk,
-        candidate_questions=review_payload,
+        candidate_questions=_payload(
+            questions, "query", "question_type", "difficulty", "source_header"
+        ),
         min_score=min_score,
         allow_rewrite=allow_rewrite,
     )
+    results = _request_results(llm_client, prompt, max_tokens=1800, max_retries=max_retries)
+    if results is None:
+        # Hard failure: caller can decide fallback strategy.
+        return LLMReviewOutcome(success=False, accepted=[], rejected=[])
 
-    for attempt in range(max_retries):
-        try:
-            raw = llm_client.generate_single(
-                prompt,
-                max_tokens=1800,
-                temperature=0.1,
-                stop=["\n\n\n", "---"],
-            )
-        except Exception as e:
-            print(
-                f"Warning: LLM review request failed "
-                f"(attempt {attempt + 1}/{max_retries}): {_truncate_error(e)}"
-            )
-            continue
-
-        parsed = _extract_json(raw)
-        if not parsed:
-            print(
-                f"Warning: LLM review returned non-JSON/invalid JSON "
-                f"(attempt {attempt + 1}/{max_retries})"
-            )
-            continue
-
-        results = parsed.get("results")
-        if not isinstance(results, list):
-            print(
-                f"Warning: LLM review response missing 'results' list "
-                f"(attempt {attempt + 1}/{max_retries})"
-            )
-            continue
-
-        result_by_idx: Dict[int, Dict[str, Any]] = {}
-        for entry in results:
-            if not isinstance(entry, dict):
-                continue
-            idx = _safe_int(entry.get("index"), default=-1)
-            if idx < 0:
-                continue
-            result_by_idx[idx] = entry
-
-        accepted: List[Dict[str, Any]] = []
-        rejected: List[Dict[str, Any]] = []
-
-        for idx, original in enumerate(questions):
-            entry = result_by_idx.get(idx)
-            if not entry:
-                rejected_q = dict(original)
-                rejected_q["llm_review_decision"] = "reject"
-                rejected_q["llm_interview_score"] = 0
-                rejected_q["llm_interview_reasons"] = ["missing LLM review result"]
-                rejected.append(rejected_q)
-                continue
-
-            decision = str(entry.get("decision") or "reject").strip().lower()
-            if decision not in {"keep", "rewrite", "reject"}:
-                decision = "reject"
-
-            score = max(0, min(100, _safe_int(entry.get("score"), default=0)))
-            reasons_raw = entry.get("reasons")
-            if isinstance(reasons_raw, list):
-                reasons = [str(x).strip() for x in reasons_raw if str(x).strip()]
-            else:
-                reasons = []
-
-            working = dict(original)
-            if decision == "rewrite":
-                revised_payload = entry.get("revised")
-                if allow_rewrite and isinstance(revised_payload, dict):
-                    rewritten = _coerce_rewrite(working, revised_payload)
-                    if rewritten is not None:
-                        working = rewritten
-                    else:
-                        decision = "reject"
-                        reasons.append("invalid rewrite payload from LLM")
-                else:
-                    decision = "reject"
-                    reasons.append("rewrite requested but rewrite payload missing")
-
-            working["llm_review_decision"] = decision
-            working["llm_interview_score"] = score
-            if reasons:
-                working["llm_interview_reasons"] = reasons
-
-            if decision in {"keep", "rewrite"} and score >= min_score:
-                accepted.append(working)
-            else:
-                rejected.append(working)
-
-        return LLMReviewOutcome(success=True, accepted=accepted, rejected=rejected)
-
-    # Hard failure: caller can decide fallback strategy.
-    return LLMReviewOutcome(success=False, accepted=[], rejected=[])
+    accepted: List[Dict[str, Any]] = []
+    rejected: List[Dict[str, Any]] = []
+    for idx, original in enumerate(questions):
+        entry = results.get(idx) or {"reasons": ["missing LLM review result"]}
+        reviewed = _apply_review(original, entry, allow_rewrite=allow_rewrite)
+        keep = (
+            reviewed["llm_review_decision"] != "reject"
+            and reviewed["llm_interview_score"] >= min_score
+        )
+        (accepted if keep else rejected).append(reviewed)
+    return LLMReviewOutcome(success=True, accepted=accepted, rejected=rejected)
 
 
 def score_questions_batch_with_llm(
@@ -238,145 +168,22 @@ def score_questions_batch_with_llm(
     min_score: int = 70,
     allow_rewrite: bool = False,
     max_retries: int = 2,
-) -> LLMBatchScoreOutcome:
+) -> List[Dict[str, Any]]:
     """
     Bulk-score existing questions with a single sequential LLM request.
+
+    Returns only the questions the LLM scored, so a failure is never recorded as a verdict.
     """
-    if not questions:
-        return LLMBatchScoreOutcome(success=True, scored=[], failed_indexes=[])
-
-    review_payload: List[Dict[str, Any]] = []
-    for i, q in enumerate(questions):
-        review_payload.append(
-            {
-                "index": i,
-                "query": q.get("query"),
-                "question_type": q.get("question_type"),
-                "difficulty": q.get("difficulty"),
-                "source_subject": q.get("source_subject"),
-                "source_header": q.get("source_header"),
-            }
-        )
-
     prompt = build_bulk_qa_scoring_prompt(
-        candidate_questions=review_payload,
+        candidate_questions=_payload(
+            questions, "query", "question_type", "difficulty", "source_subject", "source_header"
+        ),
         min_score=min_score,
         allow_rewrite=allow_rewrite,
     )
-
-    batch_errors: List[str] = []
-    for attempt in range(max_retries):
-        try:
-            raw = llm_client.generate_single(
-                prompt,
-                max_tokens=2200,
-                temperature=0.1,
-                stop=["\n\n\n", "---"],
-            )
-        except Exception as e:
-            msg = (
-                f"LLM scoring request failed "
-                f"(attempt {attempt + 1}/{max_retries}): {_truncate_error(e)}"
-            )
-            batch_errors.append(msg)
-            print(f"Warning: {msg}")
-            continue
-
-        parsed = _extract_json(raw)
-        if not parsed:
-            msg = (
-                f"LLM scoring returned non-JSON/invalid JSON "
-                f"(attempt {attempt + 1}/{max_retries})"
-            )
-            batch_errors.append(msg)
-            print(f"Warning: {msg}")
-            continue
-        results = parsed.get("results")
-        if not isinstance(results, list):
-            msg = (
-                f"LLM scoring response missing 'results' list "
-                f"(attempt {attempt + 1}/{max_retries})"
-            )
-            batch_errors.append(msg)
-            print(f"Warning: {msg}")
-            continue
-
-        result_by_idx: Dict[int, Dict[str, Any]] = {}
-        for entry in results:
-            if not isinstance(entry, dict):
-                continue
-            idx = _safe_int(entry.get("index"), default=-1)
-            if idx < 0:
-                continue
-            result_by_idx[idx] = entry
-
-        scored: List[Dict[str, Any]] = []
-        failed_indexes: List[int] = []
-        for idx, original in enumerate(questions):
-            entry = result_by_idx.get(idx)
-            if not entry:
-                failed_indexes.append(idx)
-                failed = dict(original)
-                failed["llm_review_decision"] = "reject"
-                failed["llm_interview_score"] = 0
-                failed["llm_interview_reasons"] = ["missing LLM score result"]
-                failed["quality_score"] = 0
-                scored.append(failed)
-                continue
-
-            decision = str(entry.get("decision") or "reject").strip().lower()
-            if decision not in {"keep", "rewrite", "reject"}:
-                decision = "reject"
-            score = max(0, min(100, _safe_int(entry.get("score"), default=0)))
-            reasons_raw = entry.get("reasons")
-            if isinstance(reasons_raw, list):
-                reasons = [str(x).strip() for x in reasons_raw if str(x).strip()]
-            else:
-                reasons = []
-
-            working = dict(original)
-            if decision == "rewrite":
-                revised_payload = entry.get("revised")
-                if allow_rewrite and isinstance(revised_payload, dict):
-                    rewritten = _coerce_rewrite(working, revised_payload)
-                    if rewritten is not None:
-                        working = rewritten
-                    else:
-                        decision = "reject"
-                        reasons.append("invalid rewrite payload from LLM")
-                else:
-                    decision = "reject"
-                    reasons.append("rewrite payload missing or rewrite disabled")
-
-            working["llm_review_decision"] = decision
-            working["llm_interview_score"] = score
-            if reasons:
-                working["llm_interview_reasons"] = reasons
-            working["quality_score"] = score
-            scored.append(working)
-
-        return LLMBatchScoreOutcome(
-            success=True,
-            scored=scored,
-            failed_indexes=failed_indexes,
-        )
-
-    # Request-level failure.
-    failed: List[Dict[str, Any]] = []
-    reason = (
-        "LLM scoring request failed"
-        if not batch_errors
-        else " | ".join(batch_errors[-2:])
-    )
-    for q in questions:
-        row = dict(q)
-        row["llm_review_decision"] = "reject"
-        row["llm_interview_score"] = 0
-        row["llm_interview_reasons"] = [reason]
-        row["quality_score"] = 0
-        failed.append(row)
-    return LLMBatchScoreOutcome(
-        success=False,
-        scored=failed,
-        failed_indexes=list(range(len(questions))),
-    )
+    results = _request_results(llm_client, prompt, max_tokens=2200, max_retries=max_retries) or {}
+    return [
+        _apply_review(question, results[idx], allow_rewrite=allow_rewrite)
+        for idx, question in enumerate(questions)
+        if idx in results
+    ]

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import pytest
+
 from eval.generation.chunk_selector import score_chunk_qa_potential
 from src.skills.interview_quality import assess_interview_quality
 from eval.generation.validate_qa import validate_question
@@ -101,3 +103,15 @@ def test_chunk_selector_prefers_deep_technical_chunk() -> None:
     )
 
     assert score_chunk_qa_potential(protocol_chunk) > score_chunk_qa_potential(intro_definition)
+
+
+@pytest.mark.parametrize(
+    "query", ["How does a compiler generate code?", "Explain generated columns in SQL."]
+)
+def test_questions_about_generating_things_are_real_questions(query) -> None:
+    assert not any("generation instruction" in e for e in validate_question({"query": query})[1])
+
+
+def test_generation_instructions_are_rejected() -> None:
+    _, errors = validate_question({"query": "Generate two questions about TCP"})
+    assert any("generation instruction" in e for e in errors)

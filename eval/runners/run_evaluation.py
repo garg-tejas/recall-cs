@@ -14,24 +14,19 @@ import argparse
 from typing import List
 
 from src.rag import HybridSearcher, load_chunks
-from .test_queries import TestQuery, get_test_queries, get_queries_by_subject
-
-
-def _format_result_header(idx: int, query: str, description: str) -> str:
-    return f"\n[{idx}] {query}\n    {description}\n"
+from .test_queries import TEST_QUERIES, TestQuery, get_queries_by_subject
 
 
 def _print_single_query_results(
     searcher: HybridSearcher,
     tq: TestQuery,
     top_k: int,
-    idx: int | None = None,
+    idx: int = 1,
     expand_context: bool = False,
     context_window: int = 1,
 ) -> None:
     """Run one TestQuery and pretty‑print the top‑k hits."""
-    header = _format_result_header(idx or 1, tq.query, tq.description)
-    print(header, end="")
+    print(f"\n[{idx}] {tq.query}\n    {tq.description}")
 
     if expand_context:
         expanded_chunks = searcher.search_with_context(
@@ -60,9 +55,8 @@ def _print_single_query_results(
             noise_hits += 1
 
         # Count how many hits have the "required" types, if any.
-        if getattr(tq, "required_chunk_types", None):
-            if chunk.chunk_type in (tq.required_chunk_types or []):
-                required_hits += 1
+        if chunk.chunk_type in (tq.required_chunk_types or []):
+            required_hits += 1
 
         type_flag = "OK" if is_type_ok else "  "
         noise_flag = "NOISE" if has_negative else "     "
@@ -77,17 +71,15 @@ def _print_single_query_results(
         print(f"        Text  : {snippet}...")
 
     # If this TestQuery encodes an expectation about noise, report it.
-    if getattr(tq, "max_noise_at_k", None) is not None:
+    if tq.max_noise_at_k is not None:
         expected = tq.max_noise_at_k
         status = "PASS" if noise_hits <= expected else "FAIL"
         print(f"    Noise@{top_k}: {noise_hits} (expected ≤ {expected}) -> {status}")
 
     # If this TestQuery encodes an expectation about required chunk types,
     # report whether we saw enough of them.
-    if getattr(tq, "min_required_hits_at_k", None) is not None and getattr(
-        tq, "required_chunk_types", None
-    ):
-        expected_req = tq.min_required_hits_at_k or 0
+    if tq.min_required_hits_at_k is not None:
+        expected_req = tq.min_required_hits_at_k
         status_req = "PASS" if required_hits >= expected_req else "FAIL"
         print(
             "    RequiredTypes@{k}: {hits} (expected ≥ {exp}) -> {status}".format(
@@ -145,13 +137,11 @@ def main(argv: List[str] | None = None) -> None:
             description="Ad‑hoc query",
             relevant_chunk_types=["definition", "section", "algorithm", "protocol"],
             negative_patterns=[],
-            expected_concepts=[],
         )
         _print_single_query_results(
             searcher,
             tq,
             top_k=args.top_k,
-            idx=1,
             expand_context=args.expand_context,
             context_window=args.context_window,
         )
@@ -161,7 +151,7 @@ def main(argv: List[str] | None = None) -> None:
     if args.subject:
         test_queries = get_queries_by_subject(args.subject)
     else:
-        test_queries = get_test_queries()
+        test_queries = TEST_QUERIES
 
     if not test_queries:
         print("No test queries found.")
