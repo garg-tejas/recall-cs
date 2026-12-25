@@ -27,8 +27,9 @@ def _database_url_for_psycopg(raw_url: str) -> str:
     parts = urlsplit(raw_url)
     scheme = parts.scheme.split("+", 1)[0]
     query = dict(parse_qsl(parts.query, keep_blank_values=True))
-    if query.pop("ssl", None) == "require":
-        query.setdefault("sslmode", "require")
+    ssl = query.pop("ssl", None)  # asyncpg takes libpq's sslmode names under this key
+    if ssl:
+        query.setdefault("sslmode", ssl)
     return urlunsplit((scheme, parts.netloc, parts.path, urlencode(query), parts.fragment))
 
 
@@ -76,7 +77,7 @@ class PgVectorDenseIndex:
         return index
 
     def sync_chunks(self, chunks: List[ChunkRecord]) -> None:
-        """Upsert chunk metadata and fill missing/stale vectors."""
+        """Make the table match `chunks`: upsert metadata, fill stale vectors, drop other rows."""
         chunk_by_id = {chunk.id: chunk for chunk in chunks}
         hash_by_id = {chunk.id: _chunk_hash(chunk) for chunk in chunks}
 
@@ -173,10 +174,15 @@ class PgVectorDenseIndex:
                             (_vector_literal(embedding), chunk_id),
                         )
 
+                cur.execute(
+                    "DELETE FROM document_chunks WHERE id <> ALL(%s)", (list(chunk_by_id),)
+                )
                 cur.execute("ANALYZE document_chunks")
             conn.commit()
 
-    def search(self, query: str, top_k: int = 5) -> List[Tuple[ChunkRecord, float]]:
+    def search(
+        self, query: str, top_k: int = 5, *, subject: str | None = None
+    ) -> List[Tuple[ChunkRecord, float]]:
         """Search for top-k chunks with pgvector cosine similarity."""
         query_embedding = self.model.encode(
             [query],
@@ -186,6 +192,9 @@ class PgVectorDenseIndex:
 
         with psycopg.connect(self.database_url) as conn:
             with conn.cursor() as cur:
+                if subject:
+                    # The index would pick its rows before the subject filter and leave too few.
+                    cur.execute("SELECT set_config('enable_indexscan', 'off', true)")
                 # HNSW returns at most ef_search rows, 40 by default; candidate lists can be longer.
                 cur.execute("SELECT set_config('hnsw.ef_search', %s, true)", (str(max(40, top_k)),))
                 cur.execute(
@@ -203,12 +212,16 @@ class PgVectorDenseIndex:
                     FROM document_chunks
                     WHERE embedding_model = %s
                       AND embedding_vector IS NOT NULL
+                      AND (%s::text IS NULL OR subject IS NULL OR subject = ''
+                           OR lower(subject) = lower(%s))
                     ORDER BY embedding_vector <=> %s::vector
                     LIMIT %s
                     """,
                     (
                         _vector_literal(query_embedding),
                         EMBEDDING_MODEL,
+                        subject or None,
+                        subject,
                         _vector_literal(query_embedding),
                         top_k,
                     ),

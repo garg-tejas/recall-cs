@@ -121,25 +121,21 @@ _FOLLOW_UP_PRONOUNS = re.compile(
     r"\b(it|its|they|them|their|this|that|these|those|the same|above|previous)\b",
     re.I,
 )
-_SHORT_QUERY_THRESHOLD = 6  # word count
+_CONTINUATION = re.compile(
+    r"^(and|but|or|also|what about|how about)\b|^(why|why not|how|how so|when|for example)$",
+    re.I,
+)
+_SHORT_QUERY_WORDS = 6
 
 
 def _is_follow_up(query: str, history: Optional[List[dict]]) -> bool:
-    """Heuristic: query is likely a follow-up if it has pronouns/short and there's history."""
+    """With history, a pronoun or a short continuation ("And for UDP?") marks a follow-up."""
     if not history:
         return False
-    q = query.strip()
-    if not q:
-        return False
-    # Very short queries after conversation often reference prior context
-    if len(q.split()) <= _SHORT_QUERY_THRESHOLD and len(history) >= 1:
-        if _FOLLOW_UP_PRONOUNS.search(q):
-            return True
-    # Any pronoun-heavy query with history
-    pronoun_hits = len(_FOLLOW_UP_PRONOUNS.findall(q))
-    if pronoun_hits >= 1 and len(history) >= 1:
+    q = query.strip(" ?.!")
+    if _FOLLOW_UP_PRONOUNS.search(q):
         return True
-    return False
+    return len(q.split()) <= _SHORT_QUERY_WORDS and bool(_CONTINUATION.search(q))
 
 
 def _reformulate_query(query: str, history: List[dict]) -> Optional[str]:

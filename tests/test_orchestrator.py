@@ -163,6 +163,24 @@ def test_evaluator_short_answer_incomplete():
     assert "answer_too_short" in r.missing_aspects or "no_citations" in r.missing_aspects
 
 
+CONTEXT = (
+    "[1] OS > Deadlock: Processes wait forever for resources held by one another.\n\n"
+    "[2] CN > TCP: The handshake exchanges segments before data transfer."
+)
+
+
+@pytest.mark.parametrize(
+    ("answer", "expected"),
+    [
+        ("Processes wait forever for resources [1]. The handshake exchanges segments [2].", []),
+        ("Processes wait forever for resources [1][1]. The handshake exchanges segments [2]", []),
+        ("Bananas contain potassium vitamins sugar [1].", ["ungrounded_citation"]),
+    ],
+)
+def test_evaluator_grounds_the_claim_before_each_citation(answer, expected):
+    assert AnswerEvaluator().evaluate("q", answer, CONTEXT).missing_aspects == expected
+
+
 # --- RAG agent (single-hop with mocks) ---
 
 
@@ -280,6 +298,17 @@ def test_follow_up_with_chat_style_history_does_not_crash(monkeypatch):
 
     assert "User: What is deadlock?" in seen["prompt"]
     assert result.reformulated_query.startswith("What is the cause")
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [("And for UDP?", True), ("why?", True), ("What is a semaphore?", False), ("deadlock", False)],
+)
+def test_short_continuations_are_follow_ups(query, expected):
+    from src.orchestrator.query_analyzer import _is_follow_up
+
+    assert _is_follow_up(query, HISTORY) is expected
+    assert _is_follow_up(query, []) is False
 
 
 HISTORY = [

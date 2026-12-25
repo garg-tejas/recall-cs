@@ -45,10 +45,5 @@ class HydeGenerator:
             f"{preamble} Focus on the key concepts, definitions, and steps. "
             "Limit the answer to 2-3 sentences."
         )
-        return self.client.generate_single(
-            prompt,
-            max_tokens=256,
-            temperature=0.3,
-            top_p=0.9,
-            stop=None,
-        ).strip()
+        # Raises LLMError: every search waits for this, so there are no retries.
+        return self.client.complete(prompt, max_tokens=256, temperature=0.3, max_attempts=1)

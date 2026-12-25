@@ -28,6 +28,11 @@ class ChunkRecord:
     subject: str = ""
 
 
+def in_subject(chunk: ChunkRecord, subject: str | None) -> bool:
+    """True without a subject filter, for a matching chunk, and for a chunk with no subject."""
+    return not subject or not chunk.subject or chunk.subject.lower() == subject.lower()
+
+
 def load_chunks(
     path: Path | None = None,
     subject: Optional[str] = None,

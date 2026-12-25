@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import dataclasses
 import logging
+import time
 from dataclasses import dataclass
 from typing import Dict, List, Tuple
 
@@ -30,6 +31,10 @@ logger = logging.getLogger(__name__)
 
 DEFINITION_BOOST = 1.5
 NEGATIVE_PENALTY = 0.25
+HYDE_COOLDOWN_SECONDS = 300.0  # after a failure, so an LLM outage slows one search, not all
+NOISE_SECTIONS = (
+    "references", "bibliography", "further reading", "appendix", "exercises", "review questions",
+)
 
 
 @dataclass
@@ -43,7 +48,7 @@ class HybridSearcher:
     chunks: List[ChunkRecord] | None = None
     query_rewriter: QueryRewriter | None = None
     hyde_generator: HydeGenerator | None = None
-    _hyde_disabled: bool = False
+    _hyde_paused_until: float = 0.0
 
     @classmethod
     def from_chunks(
@@ -82,13 +87,11 @@ class HybridSearcher:
         stored_chunks = chunks if use_context_expansion else None
         rewriter = QueryRewriter() if config.use_query_rewriting else None
         hyde_gen: HydeGenerator | None = None
-        hyde_disabled = False
         if config.use_hyde:
             try:
                 hyde_gen = HydeGenerator.from_env()
             except Exception as e:
                 logger.warning("HYDE disabled (initialization failed): %s", e)
-                hyde_disabled = True
         return cls(
             bm25_index=bm25,
             dense_index=dense,
@@ -96,7 +99,6 @@ class HybridSearcher:
             reranker=reranker,
             chunks=stored_chunks,
             query_rewriter=rewriter,
-            _hyde_disabled=hyde_disabled,
             hyde_generator=hyde_gen,
         )
 
@@ -130,11 +132,7 @@ class HybridSearcher:
             dense_query = query
 
         dense_input = dense_query
-        if (
-            self.config.use_hyde
-            and self.hyde_generator is not None
-            and not self._hyde_disabled
-        ):
+        if self.hyde_generator is not None and time.monotonic() >= self._hyde_paused_until:
             try:
                 hyde_answer = self.hyde_generator.generate_hypothetical_answer(
                     query,
@@ -144,10 +142,10 @@ class HybridSearcher:
                     dense_input = hyde_answer
             except Exception as e:
                 logger.warning("HYDE error, falling back to normal dense search: %s", e)
-                self._hyde_disabled = True
+                self._hyde_paused_until = time.monotonic() + HYDE_COOLDOWN_SECONDS
 
-        bm25_results = self.bm25_index.search(bm25_query, top_k=candidate_k)
-        dense_results = self.dense_index.search(dense_input, top_k=candidate_k)
+        bm25_results = self.bm25_index.search(bm25_query, top_k=candidate_k, subject=subject)
+        dense_results = self.dense_index.search(dense_input, top_k=candidate_k, subject=subject)
 
         bm25_ids = [(c.id, s) for c, s in bm25_results]
         dense_ids = [(c.id, s) for c, s in dense_results]
@@ -164,26 +162,12 @@ class HybridSearcher:
                 continue
             ch = id_to_chunk[cid]
 
-            if subject and ch.subject and ch.subject.lower() != subject.lower():
-                continue
-
             if ch.chunk_type in ("exercise", "references", "bibliography", "citations"):
                 continue
 
-            header_lower = ch.header_path.lower()
-
-            if any(
-                marker in header_lower
-                for marker in (
-                    "references",
-                    "selected bibliography",
-                    "bibliography",
-                    "further reading",
-                    "appendix",
-                    "exercises",
-                    "review questions",
-                )
-            ):
+            # Only the chunk's own heading: one book nests whole chapters under "Further reading".
+            heading = ch.header_path.rsplit(">", 1)[-1].lower()
+            if any(marker in heading for marker in NOISE_SECTIONS):
                 continue
 
             if getattr(intent, "negative_signals", None):

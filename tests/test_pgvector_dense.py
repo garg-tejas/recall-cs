@@ -10,6 +10,11 @@ def test_database_url_for_psycopg_converts_asyncpg_and_ssl() -> None:
     assert converted == "postgresql://user:pass@example.com:25060/appdb?sslmode=require"
 
 
+def test_database_url_for_psycopg_keeps_certificate_checks() -> None:
+    converted = _database_url_for_psycopg("postgresql+asyncpg://u:p@h/d?ssl=verify-full")
+    assert converted == "postgresql://u:p@h/d?sslmode=verify-full"
+
+
 def test_chunk_hash_changes_when_content_changes() -> None:
     chunk = ChunkRecord(
         id="cn:1",

@@ -8,7 +8,7 @@ import numpy as np
 import psycopg
 import pytest
 
-from src.rag import pgvector_dense
+from src.rag import ChunkRecord, pgvector_dense
 from src.rag.pgvector_dense import (
     EMBEDDING_MODEL,
     PgVectorDenseIndex,
@@ -96,3 +96,30 @@ def test_search_returns_as_many_candidates_as_requested(monkeypatch) -> None:
         conn.rollback()
 
     assert len(found) == 60
+
+
+def test_sync_drops_removed_chunks_and_search_respects_the_subject() -> None:
+    def vector(text: str) -> np.ndarray:
+        out = np.zeros(384)
+        out[int(text)] = 1.0
+        return out
+
+    class Model:
+        def encode(self, texts, **_kwargs):
+            return np.array([vector(t) for t in texts])
+
+    def chunk(i: int, subject: str) -> ChunkRecord:
+        return ChunkRecord(id=f"s{i}", book_id="b", header_path="h", chunk_type="section",
+                           key_terms=[], text=str(i), subject=subject)
+
+    url = _database_url_for_psycopg(os.environ["DATABASE_URL"])
+    index = PgVectorDenseIndex(model=Model(), database_url=url)
+    chunks = [chunk(i, "cn" if i < 200 else "os") for i in range(201)]
+    try:
+        index.sync_chunks(chunks)
+        assert [c.id for c, _ in index.search("0", top_k=5, subject="OS")] == ["s200"]
+        index.sync_chunks(chunks[:2])
+        assert {c.id for c, _ in index.search("0", top_k=60)} == {"s0", "s1"}
+    finally:
+        with psycopg.connect(url) as conn:
+            conn.execute("DELETE FROM document_chunks")

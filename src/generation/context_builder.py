@@ -22,21 +22,15 @@ def _reorder_lost_in_middle(
 ) -> List[Tuple[int, str]]:
     """
     Reorder so the most relevant items land at the start and end of the
-    context window, pushing least-relevant items to the middle.
-
-    Uses the strategy from 'Lost in the Middle' (Liu et al., 2023):
-    keep first half in order, reverse second half so next-best items
-    appear at the tail.
+    context window, pushing least-relevant items to the middle
+    ('Lost in the Middle', Liu et al., 2023): ranks 1,2,3,4,5 become 1,3,5,4,2.
 
     Each item is ``(citation_index, formatted_segment)``.
     Input is assumed to be in descending relevance order.
     """
     if len(items) <= 2:
         return items
-    mid = (len(items) + 1) // 2
-    first_half = items[:mid]
-    second_half = items[mid:][::-1]
-    return first_half + second_half
+    return items[::2] + items[1::2][::-1]
 
 
 def build_context(

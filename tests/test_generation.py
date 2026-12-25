@@ -7,6 +7,7 @@ from __future__ import annotations
 import pytest
 
 from src.generation import build_context, extract_citations
+from src.generation.context_builder import _reorder_lost_in_middle
 from src.rag import ChunkRecord, RetrievalResult
 
 
@@ -58,6 +59,11 @@ def test_build_context_respects_max_tokens(sample_results: list[RetrievalResult]
     small = build_context(sample_results, max_tokens=50)
     full = build_context(sample_results, max_tokens=2000)
     assert len(small) <= len(full)
+
+
+def test_best_passages_sit_at_both_ends():
+    items = [(rank, "") for rank in range(1, 6)]
+    assert [rank for rank, _ in _reorder_lost_in_middle(items)] == [1, 3, 5, 4, 2]
 
 
 def test_extract_citations_parses_and_maps(sample_results: list[RetrievalResult]):

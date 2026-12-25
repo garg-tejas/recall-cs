@@ -25,12 +25,12 @@ if env_file.exists():
 # Z.AI / GLM: set LLM_BASE_URL + LLM_API_KEY to use glm-4.7-flash etc.
 LLM_BASE_URL = os.getenv("LLM_BASE_URL")
 LLM_API_KEY = os.getenv("LLM_API_KEY")
-LLM_MODEL = os.getenv("LLM_MODEL", "glm-4.7-flash")
+LLM_MODEL = os.getenv("LLM_MODEL") or "glm-4.7-flash"
 
-# HF Router (for tutor chat)
-HF_ROUTER_BASE_URL = os.getenv("HF_ROUTER_BASE_URL", "https://router.huggingface.co/v1")
+# HF Router (for tutor chat). docker-compose passes unset variables as empty strings.
+HF_ROUTER_BASE_URL = os.getenv("HF_ROUTER_BASE_URL") or "https://router.huggingface.co/v1"
 HF_ROUTER_API_KEY = os.getenv("HF_ROUTER_API_KEY") or os.getenv("HF_TOKEN")
-HF_ROUTER_MODEL = os.getenv("HF_ROUTER_MODEL", "MiniMaxAI/MiniMax-M2.7:fireworks-ai")
+HF_ROUTER_MODEL = os.getenv("HF_ROUTER_MODEL") or "MiniMaxAI/MiniMax-M2.7:fireworks-ai"
 
 logger = logging.getLogger(__name__)
 
@@ -139,6 +139,7 @@ class LLMClient:
         for attempt in range(1, max_attempts + 1):
             try:
                 response = self.client.chat.completions.create(**kwargs)
+                text = _extract_text(response)
             except Exception as exc:
                 last_error = exc
                 if not _is_retryable(exc) or attempt == max_attempts:
@@ -154,7 +155,6 @@ class LLMClient:
                 time.sleep(delay)
                 continue
 
-            text = _extract_text(response)
             if text:
                 return text
             finish = getattr(response.choices[0], "finish_reason", "?") if response.choices else "?"

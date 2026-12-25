@@ -86,9 +86,10 @@ class AnswerEvaluator:
                 # Find text near this citation in the answer
                 cite_pattern = re.escape(f"[{cite_idx}]")
                 for m in re.finditer(cite_pattern, answer):
-                    # Get ~150 chars after the citation
-                    start = m.end()
-                    nearby_text = answer[start : start + 150].lower()
+                    # The claim is the text before the citation, back to the previous one;
+                    # "[1][2]" cites the same claim twice.
+                    before = re.sub(r"(\s*\[\d+\])+\s*$", "", answer[: m.start()])
+                    nearby_text = re.split(r"\[\d+\]", before)[-1][-150:].lower()
                     # Extract content words (>3 chars)
                     nearby_words = set(re.findall(r"[a-z]{4,}", nearby_text))
                     if not nearby_words:
