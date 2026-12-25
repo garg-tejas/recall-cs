@@ -56,14 +56,14 @@ async def signup(
 ) -> TokenResponse:
     # Check if email or username already exists
     existing = await db.execute(
-        select(User).where(
+        select(User.id).where(
             or_(
                 User.email == payload.email,
                 User.username == payload.username,
             )
         )
     )
-    if existing.scalar_one_or_none() is not None:
+    if existing.first() is not None:  # two rows when the email and username belong to different users
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Email or username already registered",

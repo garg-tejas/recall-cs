@@ -143,7 +143,12 @@ async def _stream_chat(
         sessions[key] = memory
     _touch_session(request, key)
     history = memory.get_history()
-    retrieval = await asyncio.to_thread(agent.retrieve, body.query, history)
+    try:
+        retrieval = await asyncio.to_thread(agent.retrieve, body.query, history)
+    except Exception:
+        logger.exception("Chat retrieval failed")
+        yield sse_event("error", {"detail": "The service is unavailable."})
+        return
     results, fallback = retrieval.results, retrieval.fallback
     if fallback is not None:
         yield sse_event("token", {"token": fallback.answer})
@@ -314,8 +319,7 @@ async def clear_conversation(
     """Clear conversation history for the given conversation_id. Requires auth."""
     sessions = _get_sessions(request)
     key = (current_user.id, conversation_id)
-    if key in sessions:
-        sessions[key].clear()
+    sessions.pop(key, None)
     last_seen = getattr(request.app.state, "session_last_seen", None)
     if last_seen is not None:
         last_seen.pop(key, None)

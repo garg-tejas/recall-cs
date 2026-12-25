@@ -12,6 +12,8 @@ class SignupRequest(BaseModel):
     @field_validator("password")
     @classmethod
     def password_strength(cls, v: str) -> str:
+        if len(v.encode()) > 72:
+            raise ValueError("Password must be at most 72 bytes")  # bcrypt ignores the rest
         if not any(c.isupper() for c in v):
             raise ValueError("Password must contain at least one uppercase letter")
         if not any(c.isdigit() for c in v):

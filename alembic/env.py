@@ -16,8 +16,8 @@ from src.db.session import DATABASE_URL
 config = context.config
 
 # Override sqlalchemy.url from our application DATABASE_URL
-if DATABASE_URL:
-    config.set_main_option("sqlalchemy.url", DATABASE_URL)
+# (% is escaped because configparser would interpolate it)
+config.set_main_option("sqlalchemy.url", DATABASE_URL.replace("%", "%%"))
 
 # Interpret the config file for Python logging.
 # This line sets up loggers basically.

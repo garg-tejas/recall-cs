@@ -7,11 +7,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from datetime import datetime, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse, StreamingResponse
-from sqlalchemy import desc, func, select
+from sqlalchemy import desc, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -216,7 +217,7 @@ async def _save_message(
     citations: list[dict] | None = None,
     chunks: list[dict] | None = None,
 ) -> None:
-    """Persist a chat message."""
+    """Persist a chat message and move its conversation to the top of the list."""
     msg = ChatMessage(
         conversation_id=conversation_id,
         role=role,
@@ -225,6 +226,11 @@ async def _save_message(
         chunks_json=json.dumps(chunks) if chunks else None,
     )
     db.add(msg)
+    await db.execute(
+        update(Conversation)
+        .where(Conversation.id == conversation_id)
+        .values(updated_at=datetime.now(timezone.utc))
+    )
     await db.commit()
 
 
@@ -351,26 +357,6 @@ async def _stream_tutor_chat(
     )
     subject = body.subject or (conv.subject if conv else None)
 
-    # Retrieve results first (blocking)
-    retrieval = await asyncio.to_thread(
-        tutor_agent.retrieve, body.query, history, subject=subject
-    )
-    results, fallback = retrieval.results, retrieval.fallback
-    if fallback is not None:
-        yield _sse_event("token", json.dumps({"token": fallback.answer}))
-        yield _sse_event(
-            "done",
-            json.dumps(
-                {
-                    "citations": [],
-                    "chunks_used": [],
-                    "conversation_id": conv.id if conv else None,
-                }
-            ),
-        )
-        return
-
-    # Create conversation if needed
     if conv is None:
         title = body.query[:60] + ("..." if len(body.query) > 60 else "")
         conv = Conversation(
@@ -382,8 +368,29 @@ async def _stream_tutor_chat(
         await db.commit()
         await db.refresh(conv)
 
-    # Save user question
     await _save_message(db, conv.id, "user", body.query)
+
+    def error(detail: str) -> str:
+        # The question is saved by now, so a retry must continue this conversation.
+        return _sse_event("error", json.dumps({"detail": detail, "conversation_id": conv.id}))
+
+    try:
+        retrieval = await asyncio.to_thread(
+            tutor_agent.retrieve, body.query, history, subject=subject
+        )
+    except Exception:
+        logger.exception("Tutor retrieval failed")
+        yield error("The tutor is unavailable.")
+        return
+    results, fallback = retrieval.results, retrieval.fallback
+    if fallback is not None:
+        await _save_message(db, conv.id, "assistant", fallback.answer)
+        yield _sse_event("token", json.dumps({"token": fallback.answer}))
+        yield _sse_event(
+            "done",
+            json.dumps({"citations": [], "chunks_used": [], "conversation_id": conv.id}),
+        )
+        return
 
     parts: list[str] = []
     try:
@@ -394,16 +401,16 @@ async def _stream_tutor_chat(
             parts.append(token)
             yield _sse_event("token", json.dumps({"token": token}))
     except TimeoutError:
-        yield _sse_event("error", json.dumps({"detail": "LLM stream timed out"}))
+        yield error("LLM stream timed out")
         return
     except LLMError:
         logger.exception("Tutor stream failed")
-        yield _sse_event("error", json.dumps({"detail": "The tutor is unavailable."}))
+        yield error("The tutor is unavailable.")
         return
 
     full_text = "".join(parts)
     if not full_text.strip():
-        yield _sse_event("error", json.dumps({"detail": "The tutor returned no answer."}))
+        yield error("The tutor returned no answer.")
         return
 
     citations = extract_citations(full_text, results)

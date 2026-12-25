@@ -14,7 +14,7 @@ from src.auth.dependencies import get_current_active_user
 from src.db.models import ChatMessage, Conversation, User
 from src.db.session import get_db
 from src.llm import LLMError
-from src.orchestrator.agent import Retrieval
+from src.orchestrator.agent import AgentResponse, Retrieval
 
 pytestmark = pytest.mark.anyio
 
@@ -168,6 +168,52 @@ async def test_stream_failure_reports_error_and_saves_no_answer(tutor) -> None:
 
     assert [e for e, _ in _events(resp.text)] == ["error"]
     assert [m.role for m in await _messages(sessions)] == ["user"]
+
+
+async def test_retrieval_failure_reports_error_with_the_conversation(tutor) -> None:
+    client, sessions, _ = tutor
+
+    class Broken:
+        def retrieve(self, *_args, **_kwargs):
+            raise RuntimeError("database gone")
+
+    app.state.tutor_agent = Broken()
+
+    resp = await client.post("/api/tutor/chat/stream", json={"query": "deadlock?"})
+
+    [(event, data)] = _events(resp.text)
+    assert event == "error" and "database gone" not in resp.text
+    [question] = await _messages(sessions)
+    assert data["conversation_id"] == question.conversation_id
+
+
+async def test_fallback_reply_is_saved(tutor) -> None:
+    client, sessions, _ = tutor
+
+    class Greeter:
+        def retrieve(self, query, _history, subject=None):
+            return Retrieval(query, [], AgentResponse("Ask me about OS.", [], []))
+
+    app.state.tutor_agent = Greeter()
+
+    resp = await client.post("/api/tutor/chat/stream", json={"query": "hello"})
+
+    assert _events(resp.text)[-1][1]["conversation_id"]
+    assert [m.content for m in await _messages(sessions)] == ["hello", "Ask me about OS."]
+
+
+async def test_a_new_message_moves_its_conversation_to_the_top(tutor) -> None:
+    client, sessions, _ = tutor
+    older, newer = await _seed(sessions, 1, 1), await _seed(sessions, 1, 1)
+    app.state.tutor_agent = _FakeAgent(_FakeGenerator(["ok"]))
+
+    async def order() -> list[int]:
+        body = (await client.get("/api/tutor/conversations")).json()
+        return [c["id"] for c in body["conversations"]]
+
+    assert await order() == [newer, older]
+    await client.post("/api/tutor/chat/stream", json={"query": "q", "conversation_id": older})
+    assert await order() == [older, newer]
 
 
 async def test_stream_generates_from_the_standalone_question(tutor) -> None:

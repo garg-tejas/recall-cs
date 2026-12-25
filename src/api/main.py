@@ -31,6 +31,16 @@ configure_logging()
 logger = logging.getLogger(__name__)
 
 
+# Responses are JSON; only the Swagger page at /docs loads anything.
+API_CSP = "default-src 'none'; frame-ancestors 'none'"
+DOCS_CSP = (
+    "default-src 'none'; connect-src 'self'; "
+    "script-src 'unsafe-inline' https://cdn.jsdelivr.net; "
+    "style-src 'unsafe-inline' https://cdn.jsdelivr.net; "
+    "img-src data: https://fastapi.tiangolo.com; frame-ancestors 'none'"
+)
+
+
 class SecurityHeadersMiddleware(BaseHTTPMiddleware):
     async def dispatch(self, request, call_next):
         response = await call_next(request)
@@ -41,13 +51,7 @@ class SecurityHeadersMiddleware(BaseHTTPMiddleware):
         )
         response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
         response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; "
-            "style-src 'self' 'unsafe-inline' https://api.fontshare.com https://fonts.googleapis.com; "
-            "font-src 'self' https://fonts.gstatic.com https://api.fontshare.com; "
-            "script-src 'self' 'unsafe-inline' https://*.clerk.accounts.dev https://clerk.accounts.dev; "
-            "connect-src 'self' https://*.clerk.accounts.dev https://clerk.accounts.dev; "
-            "img-src 'self' data: https:; "
-            "frame-ancestors 'none';"
+            DOCS_CSP if request.url.path == "/docs" else API_CSP
         )
         return response
 
@@ -140,6 +144,7 @@ app = FastAPI(
     title="Recall.cs API",
     description="RAG API for technical Q&A (OS, DBMS, Computer Networks)",
     version="0.1.0",
+    redoc_url=None,
     lifespan=lifespan,
 )
 app.state.conversation_session_ttl_minutes = _get_env_int(

@@ -110,3 +110,23 @@ async def test_missing_clerk_configuration_is_503(env) -> None:
     claims["error"] = ClerkNotConfigured("no key")
 
     assert (await _login(client)).status_code == 503
+
+
+async def test_signup_reports_a_collision_with_two_different_users(env) -> None:
+    client, sessions, _ = env
+    async with sessions() as db:
+        db.add_all([User(email="a@x.com", username="anna", hashed_password="x"),
+                    User(email="b@x.com", username="bert", hashed_password="x")])
+        await db.commit()
+
+    resp = await client.post(
+        "/auth/signup", json={"email": "a@x.com", "username": "bert", "password": "Passw0rdX"}
+    )
+
+    assert resp.status_code == 400
+
+
+async def test_signup_rejects_a_password_bcrypt_would_truncate(env) -> None:
+    client, _, _ = env
+    body = {"email": "a@x.com", "username": "anna", "password": "Aa1" + "é" * 40}
+    assert (await client.post("/auth/signup", json=body)).status_code == 422
