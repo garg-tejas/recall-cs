@@ -1,5 +1,3 @@
-from __future__ import annotations
-
 """
 Heuristics for selecting and ordering chunks for QA generation.
 
@@ -7,6 +5,8 @@ We:
 - Score chunks for QA potential.
 - Apply simple topic-based diversity so we don't over-focus on a single section.
 """
+
+from __future__ import annotations
 
 from collections import defaultdict
 from typing import Dict, List
