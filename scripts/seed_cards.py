@@ -27,27 +27,17 @@ from src.db.models import Card, Topic
 from src.db.session import AsyncSessionLocal
 
 
-def infer_topic_key(question: Dict) -> str:
-    explicit = question.get("topic_key")
-    if isinstance(explicit, str) and explicit.strip():
-        return explicit.strip().lower()
-
-    subject = str(question.get("subject") or question.get("source_subject") or "unknown").strip().lower()
-    return topic_for_card(subject, str(question.get("query") or ""), question.get("source_header"))
-
-
 def load_questions(path: Path) -> List[Dict]:
     questions: List[Dict] = []
     with path.open("r", encoding="utf-8") as f:
-        for line in f:
+        for number, line in enumerate(f, 1):
             line = line.strip()
             if not line or line.startswith("#") or line.startswith("//"):
                 continue
             try:
                 questions.append(json.loads(line))
-            except json.JSONDecodeError:
-                # Ignore malformed lines in dry-run mode
-                continue
+            except json.JSONDecodeError as exc:
+                raise SystemExit(f"Error: {path}:{number} is not valid JSON: {exc}")
     return questions
 
 
@@ -133,12 +123,6 @@ async def apply_seed(questions: List[Dict]) -> None:
                 skipped_incomplete += 1
                 continue
 
-            topic = existing_topics.get(subject)
-            if topic is None:
-                # Should be rare if subjects were detected above.
-                skipped_incomplete += 1
-                continue
-
             question = q.get("query")
             answer = q.get("answer")
             if not question or not answer:
@@ -159,14 +143,14 @@ async def apply_seed(questions: List[Dict]) -> None:
                 continue
 
             card = Card(
-                topic_id=topic.id,
+                topic_id=existing_topics[subject].id,
                 question=question,
                 answer=answer,
                 difficulty=q.get("difficulty"),
                 question_type=q.get("question_type"),
                 source_chunk_id=source_chunk_id,
                 tags=None,
-                topic_key=infer_topic_key(q),
+                topic_key=topic_for_card(subject, question, q.get("source_header")),
                 generation_origin="seed",
                 provenance_json={
                     "source": "validated_seed",
@@ -178,10 +162,6 @@ async def apply_seed(questions: List[Dict]) -> None:
             )
             session.add(card)
             inserted += 1
-
-            # Flush periodically to keep memory usage reasonable.
-            if inserted % 500 == 0:
-                await session.flush()
 
         if inserted > 0:
             await session.commit()
@@ -210,8 +190,7 @@ def main() -> None:
     args = parser.parse_args()
 
     if not args.input.exists():
-        print(f"Error: input file not found: {args.input}")
-        return
+        raise SystemExit(f"Error: input file not found: {args.input}")
 
     print(f"Loading validated questions from {args.input}...")
     questions = load_questions(args.input)

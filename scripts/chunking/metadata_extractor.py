@@ -1,7 +1,7 @@
 """
 Minimal key-term extractor for chunks.
 
-This is intentionally simple (no external NLP deps yet):
+This is intentionally simple:
 - Lowercase
 - Split on non-alphanumeric boundaries
 - Remove short tokens and a small stopword list
@@ -61,8 +61,6 @@ def iter_tokens(text: str) -> Iterable[str]:
 
 def extract_key_terms(text: str, max_terms: int = 8) -> List[str]:
     counts = Counter(iter_tokens(text))
-    if not counts:
-        return []
     # Most common tokens; preserve deterministic ordering
     return [tok for tok, _ in counts.most_common(max_terms)]
 
@@ -77,8 +75,8 @@ def _extract_main_concept(header_path: str) -> str:
     segment = re.sub(r"^[0-9.\s]+", "", segment)
     # Remove common prefixes like "What Is", "Definition of", etc.
     for prefix in (
-        "what is ",
         "what is the ",
+        "what is ",
         "definition of ",
         "introduction to ",
         "overview of ",
@@ -93,7 +91,6 @@ def extract_potential_questions(
     header_path: str,
     chunk_type: str,
     text: str,
-    max_questions: int = 3,
 ) -> List[str]:
     """
     Generate a small set of potential questions that this chunk can answer.
@@ -124,24 +121,4 @@ def extract_potential_questions(
             main = " ".join(terms[:2])
             questions.append(f"Explain {main}.")
 
-    # Deduplicate while preserving order.
-    seen = set()
-    deduped: List[str] = []
-    for q in questions:
-        if q not in seen:
-            seen.add(q)
-            deduped.append(q)
-
-    return deduped[:max_questions]
-
-
-if __name__ == "__main__":
-    sample = "The LRU (Least Recently Used) page replacement algorithm uses temporal locality."
-    print(extract_key_terms(sample))
-    print(
-        extract_potential_questions(
-            "Chapter 1 > Paging > LRU Page Replacement Algorithm",
-            "algorithm",
-            sample,
-        )
-    )
+    return questions

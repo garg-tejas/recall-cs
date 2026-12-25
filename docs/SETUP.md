@@ -162,7 +162,7 @@ This writes:
 
 - `eval/generation/output/topic_graph.<subject>.candidates.json`
 - `eval/generation/output/topic_graph.<subject>.validated.json`
-- `eval/generation/output/topic_graph.validated.json`
+- `eval/generation/output/topic_graph.validated.json` (all subjects; a `--subject` run replaces only its own)
 
 Sync validated graph into DB:
 

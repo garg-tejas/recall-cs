@@ -10,15 +10,19 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from scripts.backfill_topic_keys import remap_topics
-from scripts.seed_cards import infer_topic_key, load_questions
+from scripts.seed_cards import load_questions
 from scripts.topic_assignment import GRAPH_PATH, graph_topics, topic_for_card
 from src.db.models import Base, Card, Topic, User, UserTopicMastery, UserTopicSWOT
 
 QUESTIONS = Path("eval/generation/output/generated_questions.validated.jsonl")
 
 
+def _key(q: dict) -> str:
+    return topic_for_card(q["source_subject"], q["query"], q["source_header"])
+
+
 def test_seed_questions_cover_the_graph() -> None:
-    keys = [infer_topic_key(q) for q in load_questions(QUESTIONS)]
+    keys = [_key(q) for q in load_questions(QUESTIONS)]
     on_graph = {k for k in keys if k in graph_topics()}
     edges = [e for s in json.loads(GRAPH_PATH.read_text())["subjects"] for e in s["validated_edges"]]
     usable = [e for e in edges if {e["topic_key"], e["prerequisite_key"]} <= on_graph]
@@ -42,7 +46,7 @@ def test_a_new_question_falls_back_to_its_heading(header, expected) -> None:
 
 @pytest.mark.anyio
 async def test_existing_cards_are_remapped_and_stale_progress_dropped(tmp_path) -> None:
-    question = next(q for q in load_questions(QUESTIONS) if infer_topic_key(q) == "os:deadlock")
+    question = next(q for q in load_questions(QUESTIONS) if _key(q) == "os:deadlock")
     models = (User, Topic, Card, UserTopicMastery, UserTopicSWOT)
     engine = create_async_engine(f"sqlite+aiosqlite:///{tmp_path}/t.db")
     async with engine.begin() as conn:

@@ -43,8 +43,6 @@ def _title_rules() -> list[dict]:
 
 @lru_cache
 def _assignments() -> dict[str, str]:
-    if not ASSIGNMENTS_PATH.exists():
-        return {}
     return json.loads(ASSIGNMENTS_PATH.read_text(encoding="utf-8"))["assignments"]
 
 

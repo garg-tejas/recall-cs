@@ -15,7 +15,7 @@ import json
 from pathlib import Path
 from typing import Any, Dict, List, Tuple
 
-from sqlalchemy import and_, delete, select
+from sqlalchemy import delete, select
 
 # Load .env before any src imports that read environment variables
 import src.config  # noqa: F401,E402
@@ -52,7 +52,7 @@ def _subject_blocks(payload: Dict[str, Any]) -> List[Dict[str, Any]]:
     return []
 
 
-def _topic_rows(block: Dict[str, Any], *, subject: str) -> List[Tuple[str, str]]:
+def _topic_rows(block: Dict[str, Any]) -> List[Tuple[str, str]]:
     topics = block.get("topics")
     if not isinstance(topics, list):
         return []
@@ -77,7 +77,6 @@ def _topic_rows(block: Dict[str, Any], *, subject: str) -> List[Tuple[str, str]]
 def _edge_rows(
     block: Dict[str, Any],
     *,
-    subject: str,
     allowed_topic_keys: set[str],
 ) -> List[Tuple[str, str, float, str]]:
     edges = block.get("validated_edges")
@@ -131,44 +130,14 @@ async def _apply_for_subject(
 
     async with AsyncSessionLocal() as session:
         if replace_subject:
-            if dry_run:
-                existing_topics_count = (
-                    (
-                        await session.execute(
-                            select(TopicTaxonomyNode).where(
-                                TopicTaxonomyNode.subject == subject
-                            )
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
-                existing_edges_count = (
-                    (
-                        await session.execute(
-                            select(TopicPrerequisite).where(
-                                TopicPrerequisite.subject == subject
-                            )
-                        )
-                    )
-                    .scalars()
-                    .all()
-                )
-                stats["topics_deleted"] = len(existing_topics_count)
-                stats["edges_deleted"] = len(existing_edges_count)
-            else:
-                edges_deleted = await session.execute(
-                    delete(TopicPrerequisite).where(
-                        TopicPrerequisite.subject == subject
-                    )
-                )
-                topics_deleted = await session.execute(
-                    delete(TopicTaxonomyNode).where(
-                        TopicTaxonomyNode.subject == subject
-                    )
-                )
-                stats["edges_deleted"] = edges_deleted.rowcount or 0  # type: ignore[union-attr]
-                stats["topics_deleted"] = topics_deleted.rowcount or 0  # type: ignore[union-attr]
+            edges_deleted = await session.execute(
+                delete(TopicPrerequisite).where(TopicPrerequisite.subject == subject)
+            )
+            topics_deleted = await session.execute(
+                delete(TopicTaxonomyNode).where(TopicTaxonomyNode.subject == subject)
+            )
+            stats["edges_deleted"] = edges_deleted.rowcount or 0  # type: ignore[union-attr]
+            stats["topics_deleted"] = topics_deleted.rowcount or 0  # type: ignore[union-attr]
 
         existing_topics = (
             (
@@ -186,17 +155,16 @@ async def _apply_for_subject(
         for topic_key, display_name in topics:
             row = topic_map.get(topic_key)
             if row is None:
-                if not dry_run:
-                    session.add(
-                        TopicTaxonomyNode(
-                            subject=subject,
-                            topic_key=topic_key,
-                            display_name=display_name,
-                            parent_topic_key=None,
-                            source="llm_v1",
-                            metadata_json={"generated_by": "topic_graph_builder"},
-                        )
+                session.add(
+                    TopicTaxonomyNode(
+                        subject=subject,
+                        topic_key=topic_key,
+                        display_name=display_name,
+                        parent_topic_key=None,
+                        source="llm_v1",
+                        metadata_json={"generated_by": "topic_graph_builder"},
                     )
+                )
                 stats["topics_inserted"] += 1
             else:
                 if (
@@ -205,10 +173,9 @@ async def _apply_for_subject(
                     or (row.metadata_json or {}).get("generated_by")
                     != "topic_graph_builder"
                 ):
-                    if not dry_run:
-                        row.display_name = display_name
-                        row.source = "llm_v1"
-                        row.metadata_json = {"generated_by": "topic_graph_builder"}
+                    row.display_name = display_name
+                    row.source = "llm_v1"
+                    row.metadata_json = {"generated_by": "topic_graph_builder"}
                     stats["topics_updated"] += 1
 
         existing_edges = (
@@ -231,17 +198,16 @@ async def _apply_for_subject(
             row = edge_map.get(key)
             evidence = {"rationale": rationale, "confidence": confidence}
             if row is None:
-                if not dry_run:
-                    session.add(
-                        TopicPrerequisite(
-                            subject=subject,
-                            topic_key=topic_key,
-                            prerequisite_key=prerequisite_key,
-                            weight=confidence,
-                            source="llm_v1",
-                            evidence_json=evidence,
-                        )
+                session.add(
+                    TopicPrerequisite(
+                        subject=subject,
+                        topic_key=topic_key,
+                        prerequisite_key=prerequisite_key,
+                        weight=confidence,
+                        source="llm_v1",
+                        evidence_json=evidence,
                     )
+                )
                 stats["edges_inserted"] += 1
             else:
                 if (
@@ -249,13 +215,15 @@ async def _apply_for_subject(
                     or row.source != "llm_v1"
                     or (row.evidence_json or {}) != evidence
                 ):
-                    if not dry_run:
-                        row.weight = confidence
-                        row.source = "llm_v1"
-                        row.evidence_json = evidence
+                    row.weight = confidence
+                    row.source = "llm_v1"
+                    row.evidence_json = evidence
                     stats["edges_updated"] += 1
 
-        if not dry_run:
+        # A dry run makes the same changes and rolls them back, so its counts are exact.
+        if dry_run:
+            await session.rollback()
+        else:
             await session.commit()
 
     return stats
@@ -312,9 +280,9 @@ def main() -> None:
             if requested_subject and subject != requested_subject:
                 continue
 
-            topics = _topic_rows(block, subject=subject)
+            topics = _topic_rows(block)
             topic_keys = {topic_key for topic_key, _display_name in topics}
-            edges = _edge_rows(block, subject=subject, allowed_topic_keys=topic_keys)
+            edges = _edge_rows(block, allowed_topic_keys=topic_keys)
 
             stats = await _apply_for_subject(
                 subject=subject,

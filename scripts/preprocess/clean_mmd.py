@@ -14,6 +14,7 @@ cleaner text.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from pathlib import Path
 from typing import List
 
@@ -24,7 +25,8 @@ OUT_DIR = ROOT / "books" / "mmd_clean"
 
 
 RE_MULTISPACE = re.compile(r"\s+")
-RE_SENTENCE = re.compile(r"([^.!?]*[.!?])", re.UNICODE)
+# A break needs whitespace after the punctuation, so "2.1" and "3.5" stay whole.
+RE_SENTENCE_BREAK = re.compile(r"(?<=[.!?])\s+")
 
 # Simple patterns for obvious OCR/conversion artifacts that we are happy to drop.
 # These are intentionally conservative and only target clearly non-essential fluff.
@@ -35,12 +37,9 @@ TABLE_LINE_RE = re.compile(r"^Table\s+\d")
 def collapse_repeated_phrases(text: str) -> str:
     """
     Simple de-noising at token level:
-    - Collapse more than 3 identical words in a row down to 2.
+    - Collapse more than 2 identical words in a row down to 2.
     """
     tokens = RE_MULTISPACE.split(text.strip())
-    if not tokens:
-        return text
-
     cleaned = []
     last_token = None
     repeat_count = 0
@@ -64,35 +63,11 @@ def dedup_repeated_sentences(text: str) -> str:
     This is a targeted fix for artifacts like:
     \"S1. S1. S2.\" → \"S1. S2.\"
     """
-    stripped = text.strip()
-    if not stripped:
-        return text
-
-    sentences = RE_SENTENCE.findall(stripped)
-    if not sentences:
-        return text
-
-    deduped = []
-    last = None
-    for s in sentences:
-        s_norm = s.strip()
-        if s_norm and s_norm != last:
-            deduped.append(s_norm)
-            last = s_norm
-    # Preserve spacing between sentences
+    deduped: List[str] = []
+    for sentence in RE_SENTENCE_BREAK.split(text.strip()):
+        if not deduped or sentence != deduped[-1]:
+            deduped.append(sentence)
     return " ".join(deduped)
-
-
-def dominant_token_ratio(text: str) -> float:
-    tokens = RE_MULTISPACE.split(text.strip())
-    tokens = [t for t in tokens if t]
-    if not tokens:
-        return 0.0
-    freq = {}
-    for t in tokens:
-        freq[t] = freq.get(t, 0) + 1
-    max_freq = max(freq.values())
-    return max_freq / len(tokens)
 
 
 def is_noisy_line(line: str) -> bool:
@@ -128,16 +103,10 @@ def is_noisy_paragraph(lines: List[str]) -> bool:
         return False
 
     tokens = RE_MULTISPACE.split(joined.strip())
-    tokens = [t for t in tokens if t]
-    if not tokens:
-        return False
 
     # If one token accounts for a large fraction of all tokens, this is
     # almost certainly garbage repetition ("rich area of the Internet ...").
-    freq: dict[str, int] = {}
-    for t in tokens:
-        freq[t] = freq.get(t, 0) + 1
-    max_freq = max(freq.values())
+    max_freq = max(Counter(tokens).values())
     ratio = max_freq / len(tokens)
 
     # Lower the threshold quite a bit; real textbook prose virtually

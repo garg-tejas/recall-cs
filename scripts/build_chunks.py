@@ -40,7 +40,7 @@ def infer_subject(book_id: str) -> str:
     for key, subject in SUBJECT_BY_BOOK:
         if key.lower() in bid_lower:
             return subject
-    return "os"
+    raise SystemExit(f"No subject for book {book_id!r}. Add it to SUBJECT_BY_BOOK.")
 
 
 def main() -> None:
@@ -52,6 +52,7 @@ def main() -> None:
 
     print(f"Chunking books from {BOOKS_DIR} ...")
     chunks = chunk_books_in_dir(BOOKS_DIR)
+    subject_of = {book_id: infer_subject(book_id) for book_id in {ch.book_id for ch in chunks}}
     print(f"Got {len(chunks)} structural chunks.")
 
     # Exclude references, exercises, appendix, bibliography for QA
@@ -71,7 +72,6 @@ def main() -> None:
                 ch.chunk_type,
                 ch.text,
             )
-            subject = infer_subject(ch.book_id)
             obj = {
                 "id": ch.id,
                 "book_id": ch.book_id,
@@ -80,7 +80,7 @@ def main() -> None:
                 "key_terms": key_terms,
                 "text": ch.text,
                 "potential_questions": potential_questions,
-                "subject": subject,
+                "subject": subject_of[ch.book_id],
             }
             f.write(json.dumps(obj, ensure_ascii=False) + "\n")
             written += 1

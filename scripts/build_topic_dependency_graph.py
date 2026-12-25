@@ -10,7 +10,7 @@ Pipeline:
 Outputs:
 - topic_graph.<subject>.candidates.json
 - topic_graph.<subject>.validated.json
-- topic_graph.validated.json (aggregate across subjects in this run)
+- topic_graph.validated.json (all subjects; a --subject run replaces only its own)
 """
 
 from __future__ import annotations
@@ -23,11 +23,11 @@ import re
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
-from src.llm import create_client
+from src.llm import LLMClient, create_client
+from src.llm.json_reply import extract_json_object
 from src.rag.index import ChunkRecord, load_chunks
 
 
-_JSON_FENCE_RE = re.compile(r"```(?:json)?\s*(\{.*\})\s*```", re.DOTALL)
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 _DEFAULT_OUTPUT_DIR = Path("eval/generation/output")
 _DEFAULT_INPUT_CHUNKS = Path("data/chunks.jsonl")
@@ -71,30 +71,6 @@ def _to_topic_key(*, subject: str, raw_key: str, display_name: str) -> str:
     return f"{subject}:{_slugify(display_name)}"
 
 
-def _extract_json_object(raw: str) -> Dict[str, Any] | None:
-    if not raw or not raw.strip():
-        return None
-
-    text = raw.strip()
-    candidates = [text]
-    fenced = _JSON_FENCE_RE.search(text)
-    if fenced:
-        candidates.insert(0, fenced.group(1))
-    if not text.startswith("{"):
-        generic = re.search(r"\{.*\}", text, re.DOTALL)
-        if generic:
-            candidates.append(generic.group(0))
-
-    for candidate in candidates:
-        try:
-            parsed = json.loads(candidate)
-        except Exception:
-            continue
-        if isinstance(parsed, dict):
-            return parsed
-    return None
-
-
 def _normalize_subject(value: str | None) -> str:
     return (value or "unknown").strip().lower()
 
@@ -104,41 +80,32 @@ def _infer_display_name(topic_key: str) -> str:
     return tail.replace("-", " ").replace("_", " ").title()
 
 
+def _subject_headings(chunks: List[ChunkRecord]) -> List[str]:
+    """Distinct last headings in corpus order; ones without letters name no topic."""
+    lasts = ((chunk.header_path or "").split(">")[-1].strip() for chunk in chunks)
+    return list(dict.fromkeys(last for last in lasts if re.search(r"[a-zA-Z]{2}", last)))
+
+
+def _spread(items: List[Any], limit: int) -> List[Any]:
+    """At most `limit` items, evenly spaced so that every book is represented."""
+    if len(items) <= limit:
+        return items
+    return [items[i * len(items) // limit] for i in range(limit)]
+
+
 def _build_subject_context(chunks: List[ChunkRecord], *, max_items: int = 120) -> str:
-    items: list[str] = []
-    for ch in chunks[:max_items]:
-        header = (ch.header_path or "").strip()
-        if not header:
-            continue
-        last = header.split(">")[-1].strip()
-        if not last:
-            continue
-        items.append(last)
-    deduped = sorted({item for item in items if item})
-    return "\n".join(f"- {item}" for item in deduped[:max_items])
+    return "\n".join(f"- {item}" for item in sorted(_spread(_subject_headings(chunks), max_items)))
 
 
 def _extract_candidate_topics(chunks: List[ChunkRecord], *, subject: str, max_topics: int) -> List[TopicNode]:
     """
     Fast deterministic seed list from chunk headers; LLM refines this in extraction stage.
     """
-    keys: Dict[str, TopicNode] = {}
-    for chunk in chunks:
-        header = (chunk.header_path or "").strip()
-        last = header.split(">")[-1].strip() if header else ""
-        if not last:
-            continue
-        topic_key = _to_topic_key(subject=subject, raw_key="", display_name=last)
-        if topic_key in keys:
-            continue
-        keys[topic_key] = TopicNode(
-            subject=subject,
-            topic_key=topic_key,
-            display_name=last,
-        )
-        if len(keys) >= max_topics:
-            break
-    return list(keys.values())
+    topics: Dict[str, TopicNode] = {}
+    for heading in _subject_headings(chunks):
+        key = _to_topic_key(subject=subject, raw_key="", display_name=heading)
+        topics.setdefault(key, TopicNode(subject=subject, topic_key=key, display_name=heading))
+    return _spread(list(topics.values()), max_topics)
 
 
 def _candidate_extraction_prompt(
@@ -307,17 +274,10 @@ def _filter_edges(
     min_confidence: float,
 ) -> List[PrereqEdge]:
     out: list[PrereqEdge] = []
-    seen: set[tuple[str, str]] = set()
     for edge in edges:
-        pair = (edge.topic_key, edge.prerequisite_key)
-        if pair in seen:
-            continue
-        seen.add(pair)
         if edge.topic_key not in allowed_topic_keys:
             continue
         if edge.prerequisite_key not in allowed_topic_keys:
-            continue
-        if edge.topic_key == edge.prerequisite_key:
             continue
         if edge.confidence < min_confidence:
             continue
@@ -376,8 +336,6 @@ def _break_cycles(edges: List[PrereqEdge]) -> Tuple[List[PrereqEdge], List[dict[
         cycle_edges = [
             edge for edge in remaining if (edge.topic_key, edge.prerequisite_key) in cycle_pairs
         ]
-        if not cycle_edges:
-            break
         victim = sorted(
             cycle_edges,
             key=lambda edge: (edge.confidence, edge.topic_key, edge.prerequisite_key),
@@ -416,6 +374,15 @@ def _subjects_from_chunks(chunks: List[ChunkRecord], requested_subject: Optional
     return ["unknown"]
 
 
+def _ask(client: LLMClient, prompt: str, *, required: str, max_tokens: int) -> Dict[str, Any]:
+    """The model's JSON reply; an unusable one stops the run instead of emptying the graph."""
+    raw = client.generate_single(prompt, max_tokens=max_tokens, temperature=0.1)
+    reply = extract_json_object(raw)
+    if reply is None or not isinstance(reply.get(required), list):
+        raise RuntimeError(f"model reply has no {required!r} list; nothing was written")
+    return reply
+
+
 def _run_subject_pipeline(
     *,
     subject: str,
@@ -434,9 +401,8 @@ def _run_subject_pipeline(
         seeded_topics=seeded_topics,
         subject_context=subject_context,
     )
-    extraction_raw = client.generate_single(extraction_prompt, max_tokens=2400, temperature=0.1)
-    extraction_json = _extract_json_object(extraction_raw) or {}
-    extracted_topics = _parse_topics(extraction_json.get("topics"), subject=subject)
+    extraction_json = _ask(client, extraction_prompt, required="topics", max_tokens=2400)
+    extracted_topics = _parse_topics(extraction_json["topics"], subject=subject)
     if not extracted_topics:
         extracted_topics = seeded_topics
     topic_by_key = {topic.topic_key: topic for topic in extracted_topics}
@@ -447,38 +413,16 @@ def _run_subject_pipeline(
         topics=list(topic_by_key.values()),
         edges=extracted_edges,
     )
-    validation_raw = client.generate_single(validation_prompt, max_tokens=2200, temperature=0.1)
-    validation_json = _extract_json_object(validation_raw) or {}
-    validated_edges_raw = _parse_edges(validation_json.get("validated_edges"), subject=subject)
+    validation_json = _ask(client, validation_prompt, required="validated_edges", max_tokens=2200)
 
-    keep_decisions: Dict[tuple[str, str], bool] = {}
-    if isinstance(validation_json.get("validated_edges"), list):
-        for row in validation_json["validated_edges"]:
-            if not isinstance(row, dict):
-                continue
-            topic_key = _to_topic_key(
-                subject=subject,
-                raw_key=str(row.get("topic_key") or ""),
-                display_name="",
-            )
-            prerequisite_key = _to_topic_key(
-                subject=subject,
-                raw_key=str(row.get("prerequisite_key") or ""),
-                display_name="",
-            )
-            decision = str(row.get("decision") or "keep").strip().lower()
-            keep_decisions[(topic_key, prerequisite_key)] = decision == "keep"
-
-    merged_edges: List[PrereqEdge] = []
-    for edge in validated_edges_raw:
-        decision = keep_decisions.get((edge.topic_key, edge.prerequisite_key), True)
-        if not decision:
-            continue
-        merged_edges.append(edge)
-
+    kept_rows = [
+        row
+        for row in validation_json["validated_edges"]
+        if isinstance(row, dict) and str(row.get("decision") or "keep").strip().lower() == "keep"
+    ]
     allowed = set(topic_by_key.keys())
     filtered = _filter_edges(
-        edges=merged_edges,
+        edges=_parse_edges(kept_rows, subject=subject),
         allowed_topic_keys=allowed,
         min_confidence=min_confidence,
     )
@@ -602,21 +546,33 @@ def main() -> None:
             )
         )
 
+    if not aggregate_subjects:
+        raise SystemExit("No chunks for the requested subject; nothing was written.")
+
     aggregate_path = args.output_dir / "topic_graph.validated.json"
+    kept_blocks: List[dict[str, Any]] = []
+    if args.subject and aggregate_path.exists():
+        # A single-subject run replaces only that subject.
+        previous = json.loads(aggregate_path.read_text(encoding="utf-8"))["subjects"]
+        kept_blocks = [block for block in previous if block["subject"] not in subjects]
     _write_json(
         aggregate_path,
         {
             "generated_at": run_time,
-            "subjects": [
-                {
-                    "subject": result["subject"],
-                    "topics": result["topics"],
-                    "validated_edges": result["validated_edges"],
-                    "cycle_drops": result["cycle_drops"],
-                    "stats": result["stats"],
-                }
-                for result in aggregate_subjects
-            ],
+            "subjects": sorted(
+                kept_blocks
+                + [
+                    {
+                        "subject": result["subject"],
+                        "topics": result["topics"],
+                        "validated_edges": result["validated_edges"],
+                        "cycle_drops": result["cycle_drops"],
+                        "stats": result["stats"],
+                    }
+                    for result in aggregate_subjects
+                ],
+                key=lambda block: block["subject"],
+            ),
         },
     )
     print(f"[write] aggregate={aggregate_path}")
