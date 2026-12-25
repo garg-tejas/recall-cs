@@ -12,6 +12,7 @@ class QuizCard(BaseModel):
     canonical_card_id: Optional[int] = None
     is_variant: bool = False
     topic: str
+    topic_key: Optional[str] = None
     question: str
     difficulty: Optional[str] = None
     question_type: Optional[str] = None

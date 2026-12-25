@@ -91,26 +91,17 @@ class QuizSessionService:
         difficulty: Optional[str] = None,
         path_topics_ordered: Optional[List[str]] = None,
     ) -> QuizSessionState:
+        topics = self._normalize_scope_values(topics)
+        subject = (subject or "").strip().lower() or None
         card_query = select(Card).join(Topic).options(selectinload(Card.topic))
         if topics:
-            normalized_topics = self._normalize_scope_values(topics)
-            if normalized_topics:
-                # Defensive: if topics look like topic_keys (e.g. "cn:core"),
-                # also extract the subject prefix ("cn") to match Topic.name.
-                subject_aliases = {
-                    t.split(":", 1)[0]
-                    for t in normalized_topics
-                    if ":" in t
-                }
-                all_topic_names = list(set(normalized_topics) | subject_aliases)
-                card_query = card_query.where(
-                    or_(
-                        Topic.name.in_(all_topic_names),
-                        Card.topic_key.in_(normalized_topics),
-                    )
-                )
+            # A topic key ("cn:core") also loads its subject ("cn"), so the path covers it.
+            subjects = {t.split(":", 1)[0] for t in topics}
+            card_query = card_query.where(
+                or_(Topic.name.in_(subjects), Card.topic_key.in_(topics))
+            )
         if subject:
-            card_query = card_query.where(Topic.name == subject.strip().lower())
+            card_query = card_query.where(Topic.name == subject)
         if difficulty:
             card_query = card_query.where(Card.difficulty == difficulty)
 
@@ -148,14 +139,16 @@ class QuizSessionService:
         )
         review_attempts = attempts_result.scalars().all()
 
-        await refresh_user_swot(
-            db=db,
-            user_id=user_id,
-            cards=cards,
-            review_states=review_states,
-            review_attempts=review_attempts,
-        )
-        await db.commit()
+        if not difficulty:
+            # Mastery is stored per whole topic; a difficulty filter sees only part of it.
+            await refresh_user_swot(
+                db=db,
+                user_id=user_id,
+                cards=cards,
+                review_states=review_states,
+                review_attempts=review_attempts,
+            )
+            await db.commit()
 
         path_nodes = await self.path_planner.build_path(
             db=db,
@@ -163,19 +156,13 @@ class QuizSessionService:
             subject=subject,
             topic_keys=[card.topic_key for card in cards if card.topic_key],
         )
-        # Build path_rank: topic_key (lowercase) -> index in learning path.
-        # Prefer explicit path_topics_ordered from client when provided.
-        if path_topics_ordered and len(path_topics_ordered) > 0:
-            path_rank = {
-                tk.strip().lower(): idx
-                for idx, tk in enumerate(path_topics_ordered)
-                if tk and str(tk).strip()
-            }
-        else:
-            path_rank = {
-                node.topic_key.strip().lower(): idx
-                for idx, node in enumerate(path_nodes)
-            }
+        # Topic keys in the client's order, then the planner's order for any it left out.
+        path_rank: Dict[str, int] = {}
+        for key in [
+            *self._normalize_scope_values(path_topics_ordered),
+            *(node.topic_key.strip().lower() for node in path_nodes),
+        ]:
+            path_rank.setdefault(key, len(path_rank))
 
         def _card_path_rank(card: Card) -> int:
             topic_key = (card.topic_key or "").strip().lower()
@@ -199,9 +186,10 @@ class QuizSessionService:
             if state.due_at is not None and state.due_at <= now
         }
 
+        due_selected = sum(card.id in due_card_ids for card in selected)
         logger.info(
             "start_session: user=%s selected=%d due=%d new=%d path_nodes=%d",
-            user_id, len(selected), len(due_card_ids), len(selected) - len(due_card_ids), len(path_nodes),
+            user_id, len(selected), due_selected, len(selected) - due_selected, len(path_nodes),
         )
         return QuizSessionState(
             session_id=str(uuid.uuid4()),

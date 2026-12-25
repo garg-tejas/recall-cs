@@ -105,6 +105,7 @@ def _to_quiz_card(card: Card, *, canonical_card_id: int | None = None) -> QuizCa
         canonical_card_id=canonical_id,
         is_variant=card.id != canonical_id,
         topic=card.topic.name if card.topic else "",  # type: ignore[union-attr]
+        topic_key=card.topic_key,
         question=card.question,
         difficulty=card.difficulty,
         question_type=card.question_type,

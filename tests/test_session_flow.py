@@ -56,14 +56,14 @@ async def env(tmp_path):
     await engine.dispose()
 
 
-async def _start(db, monkeypatch):
+async def _start(db, monkeypatch, **scope):
     async def skip_swot(**_kwargs):
         return None
 
     # SWOT compares timezone-aware dates, which SQLite does not keep.
     monkeypatch.setattr(session_service, "refresh_user_swot", skip_swot)
     return await QuizSessionService().start_session(
-        db=db, user_id=1, path_topics_ordered=["os:first", "os:second", "os:third"]
+        db=db, user_id=1, **(scope or {"path_topics_ordered": ["os:first", "os:second", "os:third"]})
     )
 
 
@@ -89,6 +89,46 @@ async def test_due_cards_come_first_by_due_date_then_new_cards_by_path(env, monk
 
     # Overdue longest, overdue, then new cards along the path.
     assert state.card_ids == [4, 2, 1, 3]
+
+
+async def test_new_cards_follow_the_path_when_the_client_sends_only_subjects(env, monkeypatch) -> None:
+    _, sessions = env
+    async with sessions() as db:
+        db.add_all([TopicTaxonomyNode(subject="os", topic_key=f"os:{n}", display_name=n)
+                    for n in ("first", "second", "third")])
+        db.add_all([TopicPrerequisite(subject="os", topic_key=f"os:{a}", prerequisite_key=f"os:{b}")
+                    for a, b in (("first", "second"), ("second", "third"))])
+        await db.commit()
+        state = await _start(db, monkeypatch, path_topics_ordered=["os"])
+    assert state.card_ids == [3, 4, 2, 1]
+
+
+@pytest.mark.parametrize(
+    ("scope", "expected"),
+    [({"topics": ["OS"]}, [1, 2, 3, 4]), ({"topics": [" OS:Second "]}, [2]),
+     ({"topics": ["cn"]}, []), ({"subject": "OS"}, [1, 2, 3, 4])],
+)
+async def test_scope_selects_subjects_and_topic_keys(env, monkeypatch, scope, expected) -> None:
+    _, sessions = env
+    async with sessions() as db:
+        assert (await _start(db, monkeypatch, **scope)).card_ids == expected
+
+
+async def test_a_difficulty_filter_does_not_rewrite_mastery(env, monkeypatch) -> None:
+    _, sessions = env
+    calls = []
+
+    async def refresh(**_kwargs):
+        calls.append(1)
+
+    monkeypatch.setattr(session_service, "refresh_user_swot", refresh)
+    async with sessions() as db:
+        await QuizSessionService().start_session(db=db, user_id=1, difficulty="easy")
+        card = await db.get(Card, 1)
+        card.difficulty = "easy"
+        await db.commit()
+        state = await QuizSessionService().start_session(db=db, user_id=1, difficulty="easy")
+    assert state.card_ids == [1] and calls == []
 
 
 class _Rows:
