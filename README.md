@@ -15,12 +15,12 @@ Retrieval was compared configuration by configuration on 500 generated questions
 | BM25 | 0.504 | 0.780 | 0.627 |
 | Dense (MiniLM) | 0.532 | 0.774 | 0.632 |
 | BM25 + dense, rank fusion | 0.574 | 0.814 | 0.681 |
-| **Full pipeline with reranker** | **0.618** | **0.832** | **0.710** |
+| **Full pipeline with reranker** | **0.630** | **0.850** | **0.726** |
 
 The measurements exposed two silent bugs:
 
 - **The vector index missed about 85% of true neighbours.** IVFFlat picks its cluster centres when it is created, and the migration created it on an empty table. It found 15.5% of the exact top 20. HNSW, which needs no training data, finds 99.1%.
-- **The reranker read only the first 512 characters of each passage.** Letting it read 2,000 raised MRR@10 by 0.059 (95% CI 0.037 to 0.082).
+- **The reranker read only the first 512 characters of each passage.** Letting it read 2,000 raised MRR@10 by 0.060 (95% CI 0.037 to 0.083).
 
 The labels are silver: one source passage per LLM-written question, not human relevance judgements. They are good for comparing configurations, not for quoting absolute accuracy. The table uses exact dense search, and HyDE was off. Script: [`run_retrieval_ablation.py`](eval/runners/run_retrieval_ablation.py). Results: [`retrieval_ablation.json`](eval/results/retrieval_ablation.json). Limits: [`eval/dataset/README.md`](eval/dataset/README.md).
 
