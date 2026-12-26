@@ -117,6 +117,10 @@ async def apply_seed(questions: List[Dict]) -> None:
         skipped_existing = 0
         skipped_incomplete = 0
 
+        # One query up front: a lookup per question is a network round trip each.
+        rows = await session.execute(select(Card.question, Card.source_chunk_id))
+        seen = {(row.question, row.source_chunk_id) for row in rows}
+
         for q in questions:
             subject = q.get("subject") or q.get("source_subject")
             if not subject:
@@ -131,16 +135,10 @@ async def apply_seed(questions: List[Dict]) -> None:
 
             source_chunk_id = q.get("source_chunk_id")
 
-            # Check for an existing card with same question + source_chunk_id.
-            stmt = select(Card.id).where(
-                Card.question == question,
-                Card.source_chunk_id == source_chunk_id,
-            )
-            result = await session.execute(stmt)
-            existing_id = result.scalar_one_or_none()
-            if existing_id is not None:
+            if (question, source_chunk_id) in seen:
                 skipped_existing += 1
                 continue
+            seen.add((question, source_chunk_id))
 
             card = Card(
                 topic_id=existing_topics[subject].id,
