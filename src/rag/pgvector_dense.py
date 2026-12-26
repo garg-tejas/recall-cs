@@ -83,8 +83,7 @@ class PgVectorDenseIndex:
 
         with psycopg.connect(self.database_url) as conn:
             with conn.cursor() as cur:
-                for chunk in chunks:
-                    cur.execute(
+                cur.executemany(
                         """
                         INSERT INTO document_chunks (
                             id,
@@ -127,6 +126,7 @@ class PgVectorDenseIndex:
                             embedding_model = EXCLUDED.embedding_model,
                             embedding_content_hash = EXCLUDED.embedding_content_hash
                         """,
+                    [
                         {
                             "id": chunk.id,
                             "book_id": chunk.book_id,
@@ -138,8 +138,10 @@ class PgVectorDenseIndex:
                             "subject": chunk.subject,
                             "embedding_model": EMBEDDING_MODEL,
                             "embedding_content_hash": hash_by_id[chunk.id],
-                        },
-                    )
+                        }
+                        for chunk in chunks
+                    ],
+                )
 
                 cur.execute(
                     """
@@ -164,15 +166,17 @@ class PgVectorDenseIndex:
                         convert_to_numpy=True,
                         normalize_embeddings=True,
                     )
-                    for chunk_id, embedding in zip(missing_ids, embeddings):
-                        cur.execute(
-                            """
-                            UPDATE document_chunks
-                            SET embedding_vector = %s::vector
-                            WHERE id = %s
-                            """,
-                            (_vector_literal(embedding), chunk_id),
-                        )
+                    cur.executemany(
+                        """
+                        UPDATE document_chunks
+                        SET embedding_vector = %s::vector
+                        WHERE id = %s
+                        """,
+                        [
+                            (_vector_literal(embedding), chunk_id)
+                            for chunk_id, embedding in zip(missing_ids, embeddings)
+                        ],
+                    )
 
                 cur.execute(
                     "DELETE FROM document_chunks WHERE id <> ALL(%s)", (list(chunk_by_id),)
