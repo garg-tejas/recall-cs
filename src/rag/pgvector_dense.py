@@ -6,12 +6,13 @@ import hashlib
 import json
 import logging
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import List, Tuple
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import psycopg
 from psycopg.types.json import Json
+from psycopg_pool import ConnectionPool, PoolTimeout
 from sentence_transformers import SentenceTransformer
 
 from .dense import EMBEDDING_MODEL
@@ -57,6 +58,20 @@ class PgVectorDenseIndex:
 
     model: SentenceTransformer
     database_url: str
+    _pool: ConnectionPool = field(init=False, repr=False)
+
+    def __post_init__(self) -> None:
+        # A new connection costs several round trips to a remote database, so searches reuse them.
+        self._pool = ConnectionPool(
+            self.database_url,
+            min_size=0,
+            max_size=8,
+            max_idle=240,  # under Neon's 5-minute suspend
+            timeout=10,
+            # No server-side prepared statements: they break behind transaction-mode poolers.
+            kwargs={"autocommit": True, "prepare_threshold": None},
+            open=True,
+        )
 
     @classmethod
     def from_chunks(cls, chunks: List[ChunkRecord]) -> "PgVectorDenseIndex":
@@ -83,6 +98,17 @@ class PgVectorDenseIndex:
 
         with psycopg.connect(self.database_url) as conn:
             with conn.cursor() as cur:
+                # Write only new or changed chunks: rewriting every row on each boot is slow.
+                cur.execute(
+                    "SELECT id, embedding_model, embedding_content_hash FROM document_chunks"
+                )
+                stored = {row[0]: (row[1], row[2]) for row in cur.fetchall()}
+                changed = [
+                    chunk
+                    for chunk in chunks
+                    if stored.get(chunk.id) != (EMBEDDING_MODEL, hash_by_id[chunk.id])
+                ]
+
                 cur.executemany(
                         """
                         INSERT INTO document_chunks (
@@ -139,7 +165,7 @@ class PgVectorDenseIndex:
                             "embedding_model": EMBEDDING_MODEL,
                             "embedding_content_hash": hash_by_id[chunk.id],
                         }
-                        for chunk in chunks
+                        for chunk in changed
                     ],
                 )
 
@@ -181,7 +207,8 @@ class PgVectorDenseIndex:
                 cur.execute(
                     "DELETE FROM document_chunks WHERE id <> ALL(%s)", (list(chunk_by_id),)
                 )
-                cur.execute("ANALYZE document_chunks")
+                if changed or missing_ids or cur.rowcount:
+                    cur.execute("ANALYZE document_chunks")
 
     def search(
         self, query: str, top_k: int = 5, *, subject: str | None = None
@@ -193,13 +220,44 @@ class PgVectorDenseIndex:
             normalize_embeddings=True,
         )[0]
 
-        with psycopg.connect(self.database_url) as conn:
-            with conn.cursor() as cur:
+        vector = _vector_literal(query_embedding)
+        try:
+            rows = self._nearest(vector, top_k, subject)
+        except PoolTimeout:
+            raise
+        except psycopg.OperationalError:
+            self._pool.check()  # discard connections the server closed while they were idle
+            rows = self._nearest(vector, top_k, subject)
+
+        return [
+            (
+                ChunkRecord(
+                    id=row[0],
+                    book_id=row[1],
+                    header_path=row[2],
+                    chunk_type=row[3],
+                    key_terms=row[4] or [],
+                    text=row[5],
+                    potential_questions=row[6] or [],
+                    subject=row[7],
+                ),
+                float(row[8]),
+            )
+            for row in rows
+        ]
+
+    def _nearest(self, vector: str, top_k: int, subject: str | None) -> list[tuple]:
+        # The whole transaction is sent as one pipeline, so a search is one round trip.
+        with self._pool.connection() as conn, conn.cursor() as control, conn.cursor() as cur:
+            with conn.pipeline():
+                control.execute("BEGIN")
                 if subject:
                     # The index would pick its rows before the subject filter and leave too few.
-                    cur.execute("SELECT set_config('enable_indexscan', 'off', true)")
+                    control.execute("SELECT set_config('enable_indexscan', 'off', true)")
                 # HNSW returns at most ef_search rows, 40 by default; candidate lists can be longer.
-                cur.execute("SELECT set_config('hnsw.ef_search', %s, true)", (str(max(40, top_k)),))
+                control.execute(
+                    "SELECT set_config('hnsw.ef_search', %s, true)", (str(max(40, top_k)),)
+                )
                 cur.execute(
                     """
                     SELECT
@@ -221,29 +279,14 @@ class PgVectorDenseIndex:
                     LIMIT %s
                     """,
                     (
-                        _vector_literal(query_embedding),
+                        vector,
                         EMBEDDING_MODEL,
                         subject or None,
                         subject,
-                        _vector_literal(query_embedding),
+                        vector,
                         top_k,
                     ),
                 )
-                rows = cur.fetchall()
-
-        return [
-            (
-                ChunkRecord(
-                    id=row[0],
-                    book_id=row[1],
-                    header_path=row[2],
-                    chunk_type=row[3],
-                    key_terms=row[4] or [],
-                    text=row[5],
-                    potential_questions=row[6] or [],
-                    subject=row[7],
-                ),
-                float(row[8]),
-            )
-            for row in rows
-        ]
+                control.execute("COMMIT")
+            # Read after the pipeline has synced; fetching inside it costs a second round trip.
+            return cur.fetchall()

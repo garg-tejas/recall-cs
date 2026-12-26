@@ -8,7 +8,7 @@ import numpy as np
 import psycopg
 import pytest
 
-from src.rag import ChunkRecord, pgvector_dense
+from src.rag import ChunkRecord
 from src.rag.pgvector_dense import (
     EMBEDDING_MODEL,
     PgVectorDenseIndex,
@@ -86,13 +86,14 @@ def test_search_returns_as_many_candidates_as_requested(monkeypatch) -> None:
             conn.execute(f"SET LOCAL {option} = off")
 
         class Shared:
-            """Search inside this transaction, so nothing is committed."""
+            """Search on the connection that holds the temporary table."""
 
             __enter__ = lambda self: conn  # noqa: E731
             __exit__ = lambda *_args: None  # noqa: E731
 
-        monkeypatch.setattr(pgvector_dense.psycopg, "connect", lambda _url: Shared())
-        found = PgVectorDenseIndex(model=Model(), database_url=url).search("q", top_k=60)
+        index = PgVectorDenseIndex(model=Model(), database_url=url)
+        monkeypatch.setattr(index._pool, "connection", Shared)
+        found = index.search("q", top_k=60)
         conn.rollback()
 
     assert len(found) == 60
