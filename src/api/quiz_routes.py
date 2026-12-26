@@ -6,7 +6,7 @@ from typing import Annotated, List, Sequence
 from fastapi import APIRouter, Depends, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import contains_eager, load_only
 
 from src.api.rate_limit import limiter
 from src.auth.dependencies import get_current_active_user
@@ -32,6 +32,18 @@ from src.skills.session_service import QuizSessionService, QuizSessionState
 from src.skills.swot import refresh_user_swot
 
 router = APIRouter(prefix="/api/quiz", tags=["quiz"])
+
+
+def _cards_for_stats():
+    """Every card with its topic in one query, without the question and answer text."""
+    return (
+        select(Card)
+        .join(Card.topic)
+        .options(
+            load_only(Card.topic_key, Card.variant_of_card_id, raiseload=True),
+            contains_eager(Card.topic).load_only(Topic.name),
+        )
+    )
 
 
 async def _refresh_swot_snapshot(
@@ -152,12 +164,7 @@ async def list_topics(
     db: Annotated[AsyncSession, Depends(get_db)],
     current_user: Annotated[User, Depends(get_current_active_user)],
 ) -> List[TopicStats]:
-    cards = (
-        (await db.execute(select(Card).join(Topic).options(selectinload(Card.topic))))
-        .scalars()
-        .unique()
-        .all()
-    )
+    cards = (await db.execute(_cards_for_stats())).scalars().all()
     review_states = (
         (await db.execute(select(ReviewState).where(ReviewState.user_id == current_user.id)))
         .scalars()
@@ -178,10 +185,7 @@ async def get_quiz_stats(
     current_user: Annotated[User, Depends(get_current_active_user)],
 ) -> QuizStatsResponse:
     svc = QuizService()
-    card_result = await db.execute(
-        select(Card).join(Topic).options(selectinload(Card.topic))
-    )
-    cards = card_result.scalars().unique().all()
+    cards = (await db.execute(_cards_for_stats())).scalars().all()
 
     # Only recompute SWOT when the snapshot is stale (older than TTL).
     # This avoids a full O(n-cards) upsert on every dashboard page load.

@@ -44,6 +44,8 @@ async def get_current_user(
     except (TypeError, ValueError):
         raise credentials_exception
 
+    # A single read needs no transaction; this saves the BEGIN and COMMIT round trips.
+    await db.connection(execution_options={"isolation_level": "AUTOCOMMIT"})
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
     if user is None or not user.is_active:

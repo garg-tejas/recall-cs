@@ -59,6 +59,9 @@ class _FakeSession:
     async def commit(self) -> None:
         pass
 
+    async def connection(self, **_kwargs) -> None:
+        pass
+
 
 @pytest.mark.anyio
 async def test_get_current_user_with_valid_token():

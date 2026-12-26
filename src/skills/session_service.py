@@ -9,7 +9,7 @@ from typing import Any, Dict, List, Optional, Sequence
 
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import contains_eager
 
 from src.db.models import Card, ReviewAttempt, ReviewState, Topic
 from src.skills.grader import GradeResult, grade_answer
@@ -90,7 +90,7 @@ class QuizSessionService:
     ) -> QuizSessionState:
         topics = self._normalize_scope_values(topics)
         subject = (subject or "").strip().lower() or None
-        card_query = select(Card).join(Topic).options(selectinload(Card.topic))
+        card_query = select(Card).join(Card.topic).options(contains_eager(Card.topic))
         if topics:
             # A topic key ("cn:core") also loads its subject ("cn"), so the path covers it.
             subjects = {t.split(":", 1)[0] for t in topics}
