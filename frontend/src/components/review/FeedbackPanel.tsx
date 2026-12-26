@@ -4,6 +4,7 @@ import type { QuizSessionAnswerResponse } from '../../api/types'
 import Badge from '../ui/Badge'
 import Button from '../ui/Button'
 import Card from '../ui/Card'
+import Markdown from '../ui/Markdown'
 import ProgressBar from '../ui/ProgressBar'
 import { verdictBucket } from '../../lib/verdict'
 
@@ -116,7 +117,7 @@ export default function FeedbackPanel({
       {shouldRemediate ? (
         <section className="review-feedback-panel__section">
           <h4>Concept in brief</h4>
-          <p>{conceptSummary}</p>
+          <Markdown>{conceptSummary}</Markdown>
         </section>
       ) : null}
 
@@ -126,7 +127,7 @@ export default function FeedbackPanel({
           {whereYouMissed.length > 0 ? (
             <ul className="review-feedback-panel__list">
               {whereYouMissed.map((point) => (
-                <li key={point}>{point}</li>
+                <li key={point}><Markdown>{point}</Markdown></li>
               ))}
             </ul>
           ) : (
@@ -137,14 +138,14 @@ export default function FeedbackPanel({
 
       <section className="review-feedback-panel__section review-feedback-panel__section--reference">
         <h4>Reference answer</h4>
-        <p>{result.answer || 'No reference answer was returned.'}</p>
+        <Markdown>{result.answer || 'No reference answer was returned.'}</Markdown>
       </section>
 
       {result.show_source_context && result.explanation ? (
         <details className="review-feedback-panel__context">
           <summary>Inspect available source excerpt</summary>
           <span className="review-feedback-panel__source-id">{result.source_chunk_id ? `Source chunk / ${result.source_chunk_id}` : 'Source identifier not provided'}</span>
-          <p className="review-feedback-panel__snippet">{result.explanation}</p>
+          <Markdown className="review-feedback-panel__snippet">{result.explanation}</Markdown>
         </details>
       ) : null}
 

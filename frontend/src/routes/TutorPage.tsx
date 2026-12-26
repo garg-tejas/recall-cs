@@ -12,6 +12,7 @@ import type {
   CreateConversationRequest,
 } from '../api/types'
 import Button from '../components/ui/Button'
+import Markdown from '../components/ui/Markdown'
 import StateMessage from '../components/ui/StateMessage'
 import { usePageTitle } from '../hooks/usePageTitle'
 import { appendTutorToken, createTutorReply, finalizeTutorReply, TutorStreamError } from '../lib/tutor-stream'
@@ -70,7 +71,9 @@ export default function TutorPage() {
   }, [loadConversations])
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
+    // Scrolling an empty chat would only push the page header off a phone screen.
+    if (messages.length === 0 && !streamingMsg) return
+    messagesEndRef.current?.scrollIntoView({ block: 'nearest', behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' })
   }, [messages, streamingMsg])
 
   const handleNewChat = useCallback(async () => {
@@ -254,7 +257,7 @@ export default function TutorPage() {
         </div>
 
         <div className="tutor-chat">
-          {allMessages.length === 0 && !isLoading && (
+          {allMessages.length === 0 && !isLoading && !error && (
             <StateMessage title="Start a conversation" tone="info">
               Ask a technical question about Operating Systems, DBMS, or Computer Networks.
             </StateMessage>
@@ -267,7 +270,9 @@ export default function TutorPage() {
             >
               <div className="tutor-message__bubble">
                 {msg.incomplete ? <p className="tutor-message__incomplete">Incomplete response · request failed</p> : null}
-                <p className="tutor-message__content">{msg.content || (msg === streamingMsg ? 'Waiting for the first token…' : '')}</p>
+                {msg.role === 'assistant' && msg.content
+                  ? <Markdown className="tutor-message__content tutor-message__content--markdown">{msg.content}</Markdown>
+                  : <p className="tutor-message__content">{msg.content || (msg === streamingMsg ? 'Waiting for the first token…' : '')}</p>}
                 {msg.citations && msg.citations.length > 0 && (
                   <details className="tutor-message__citations">
                     <summary>Sources ({msg.citations.length})</summary>
@@ -275,7 +280,7 @@ export default function TutorPage() {
                       {msg.citations.map((c) => (
                         <li key={c.index}>
                           <strong>[{c.index}]</strong> {c.chunk_id}
-                          <p>{c.snippet}</p>
+                          <Markdown>{c.snippet}</Markdown>
                         </li>
                       ))}
                     </ul>

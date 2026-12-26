@@ -34,3 +34,16 @@
 .study-action:hover { text-decoration: none; background: #284b3e; }
 @media (max-width: 720px) { .reading-sheet { padding: 25px 20px; } }
 @media (max-width: 380px) { .reading-sheet { padding: 22px 15px; } }
+
+/* Rendered Markdown (model answers and textbook excerpts). */
+.markdown { min-width: 0; overflow-wrap: anywhere; }
+.markdown > * + * { margin-top: 0.6em; }
+.markdown ul, .markdown ol { padding-left: 1.4em; }
+.markdown pre { overflow-x: auto; padding: 0.75em; border: 1px solid var(--border-default); border-radius: 0.375rem; overflow-wrap: normal; }
+.markdown code { font-family: var(--font-mono); font-size: 0.9em; }
+.markdown table { display: block; overflow-x: auto; border-collapse: collapse; }
+.markdown th, .markdown td { padding: 0.3em 0.6em; border: 1px solid var(--border-default); }
+.markdown h1, .markdown h2, .markdown h3, .markdown h4 { font-size: 1em; }
+.markdown.review-feedback-panel__snippet { white-space: normal; }
+.review-feedback-panel .markdown li { font: 15px/1.85 var(--font-reading); }
+.review-empty__actions { display: flex; flex-wrap: wrap; gap: 8px; }

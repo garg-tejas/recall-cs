@@ -63,6 +63,8 @@ export default function ReviewPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
+  const [startAttempt, setStartAttempt] = useState(0)
+
   const sessionIdRef = useRef<string | null>(null)
 
   const scopeTopics = routeState?.topics
@@ -152,7 +154,7 @@ export default function ReviewPage() {
       cancelled = true
       void closeSession()
     }
-  }, [closeSession, pathTopics, routeState?.limit, routeState?.subject, scopeTopics])
+  }, [closeSession, pathTopics, routeState?.limit, routeState?.subject, scopeTopics, startAttempt])
 
   const recordAnswer = async (
     response: Pick<QuizSessionAnswerRequest, 'user_answer' | 'action'>,
@@ -234,6 +236,7 @@ export default function ReviewPage() {
     setAttemptStartedAt(performance.now())
   }
 
+  const startFailed = !isLoading && !!error && !sessionId
   const noCards = !isLoading && !error && !currentCard && !result
   const totalCards = progress?.total ?? 0
   const [emptyStateTitle, emptyStateBody] =
@@ -281,7 +284,7 @@ export default function ReviewPage() {
         backLabel="Back to dashboard"
       />
 
-      <section className="review-progress">
+      {startFailed ? null : <section className="review-progress">
         <Card
           className="review-progress__card"
           kicker="Session progress"
@@ -309,7 +312,7 @@ export default function ReviewPage() {
             ariaLabel="Session progress"
           />
         </Card>
-      </section>
+      </section>}
 
       {isLoading ? (
         <StateMessage title="Loading review cards" tone="info">
@@ -321,6 +324,17 @@ export default function ReviewPage() {
         <StateMessage title="Review session error" tone="danger">
           {error}
         </StateMessage>
+      ) : null}
+
+      {startFailed ? (
+        <div className="review-empty__actions">
+          <Button type="button" onClick={() => setStartAttempt((value) => value + 1)}>
+            Try again
+          </Button>
+          <Button type="button" variant="secondary" onClick={() => navigate('/dashboard')}>
+            Back to dashboard
+          </Button>
+        </div>
       ) : null}
 
       {noCards ? (

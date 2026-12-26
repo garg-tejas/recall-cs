@@ -9,6 +9,8 @@ export interface ApiError {
   status_code?: number
 }
 
+const UNREACHABLE = 'Could not reach the Recall.cs server. Check your connection and try again in a minute.'
+
 /** Tokens live in memory; the auth context persists the access token. */
 class TokenStorage {
   private accessToken: string | null = null
@@ -142,6 +144,10 @@ export async function authorizedFetch(
         ...(options.headers as Record<string, string>),
         ...(token ? { Authorization: `Bearer ${token}` } : {}),
       },
+    }).catch((cause: unknown) => {
+      // The browser only says "Failed to fetch". An abort is the caller's own doing.
+      if ((cause as Error)?.name === 'AbortError') throw cause
+      throw Object.assign(new Error(UNREACHABLE), { detail: UNREACHABLE })
     })
 
   const response = await send(accessToken)

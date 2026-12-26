@@ -245,3 +245,23 @@
 .tutor-sidebar__select { display: block; width: 100%; padding: 0 20px 0 0; border: 0; border-radius: 0; text-align: left; background: transparent; color: var(--text-body); box-shadow: none; cursor: pointer; }
 .tutor-sidebar__select:hover:not(:disabled) { background: transparent; transform: none; box-shadow: none; }
 .tutor-message__incomplete { font: 10px var(--font-mono); color: #ffd391; margin: 0 0 10px; }
+.tutor-message__bubble { min-width: 0; overflow-wrap: anywhere; }
+.tutor-message__content--markdown { white-space: normal; }
+
+@media (max-width: 720px) {
+  .tutor-page { flex-direction: column; height: calc(100dvh - 165px); min-height: 520px; }
+  .tutor-sidebar { width: 100%; flex: none; border-right: 0; border-bottom: 1px solid var(--border-default); }
+  .tutor-sidebar__header { padding: 0.5rem 0.75rem; }
+  .tutor-sidebar__list { flex: none; display: flex; gap: 0.5rem; overflow-x: auto; padding: 0.5rem; }
+  .tutor-sidebar__item { flex: 0 0 180px; margin: 0; }
+  .tutor-sidebar__empty { flex: 1; padding: 0.25rem; }
+  .tutor-main { min-height: 0; }
+  .tutor-header { padding: 0.5rem 0.75rem; }
+  .tutor-header__eyebrow, .tutor-header__subtitle { display: none; }
+  .tutor-header__title { font-size: 1.2rem; }
+  .tutor-scope { padding: 0.4rem 0.75rem; }
+  .tutor-chat { padding: 0.75rem; }
+  .tutor-message__bubble { max-width: 92%; }
+  .tutor-input { padding: 0.75rem; }
+  .tutor-input input { min-width: 0; font-size: 1rem; }
+}
